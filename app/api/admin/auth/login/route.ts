@@ -1,4 +1,7 @@
-import { NextRequest, NextResponse } from 'next/server';
+import {
+  NextRequest,
+  NextResponse,
+} from 'next/server';
 
 import { prisma } from '@/lib/db';
 
@@ -7,10 +10,20 @@ import {
   setSessionCookie,
 } from '@/lib/auth';
 
-import { checkLoginRateLimit } from '@/lib/login-rate-limit';
+import {
+  checkLoginRateLimit,
+  resetLoginRateLimit,
+} from '@/lib/login-rate-limit';
+
 import { csrfGuard } from '@/lib/csrf';
-import { secureAdminResponse } from '@/lib/admin-api';
-import { isValidRole } from '@/lib/permissions';
+
+import {
+  secureAdminResponse,
+} from '@/lib/admin-api';
+
+import {
+  isValidRole,
+} from '@/lib/permissions';
 
 import {
   readJsonBody,
@@ -27,22 +40,26 @@ import {
 import bcrypt from 'bcryptjs';
 import { z } from 'zod';
 
+export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
 
-// DUMMY PASSWORD HASH FOR TIMING ATTACK PROTECTION
+// DUMMY HASH FOR TIMING ATTACK PROTECTION
 
 const DUMMY_PASSWORD_HASH =
   '$2y$12$sLd/y/iEO5pqFM4MDXXM1OWHf3c2CHXGRj1ofMKWQ9489z2lJOmzi';
 
-// LOGIN INPUT VALIDATION
+// LOGIN VALIDATION
 
 const loginSchema = z.object({
   email: z
     .string()
     .trim()
     .max(254)
-    .email(),
+    .email()
+    .transform(
+      (email) => email.toLowerCase()
+    ),
 
   password: z
     .string()
@@ -53,11 +70,12 @@ const loginSchema = z.object({
         new TextEncoder()
           .encode(password)
           .length <= 72,
+
       'Invalid password length.'
     ),
-});
+}).strict();
 
-// SECURE LOGIN ERROR RESPONSE
+// SECURE ERROR RESPONSE
 
 function loginError(
   message: string,
@@ -78,19 +96,21 @@ function loginError(
 
 // ADMIN LOGIN
 
-export async function POST(request: NextRequest) {
+export async function POST(
+  request: NextRequest
+) {
   try {
-
     // CSRF PROTECTION
 
     const csrfDenied = csrfGuard(request);
 
     if (csrfDenied) {
-      return secureAdminResponse(csrfDenied);
+      return secureAdminResponse(
+        csrfDenied
+      );
     }
 
-    // CENTRALIZED REQUEST BODY PROTECTION
-    // MAXIMUM LOGIN REQUEST SIZE: 4 KB
+    // REQUEST BODY VALIDATION
 
     const body = await readJsonBody(
       request,
@@ -101,9 +121,9 @@ export async function POST(request: NextRequest) {
       return body.response;
     }
 
-    // VALIDATE LOGIN INPUT
-
-    const result = loginSchema.safeParse(body.data);
+    const result = loginSchema.safeParse(
+      body.data
+    );
 
     if (!result.success) {
       return loginError(
@@ -117,12 +137,14 @@ export async function POST(request: NextRequest) {
       password,
     } = result.data;
 
-    // DATABASE-BACKED LOGIN RATE LIMITING
+    // ACCOUNT, IP AND GLOBAL RATE LIMITS
 
-    const rateLimit = await checkLoginRateLimit(email);
+    const rateLimit = await checkLoginRateLimit(
+      email,
+      request
+    );
 
     if (!rateLimit.allowed) {
-
       const response = loginError(
         'Too many login attempts. Please try again later.',
         429
@@ -136,12 +158,17 @@ export async function POST(request: NextRequest) {
       return response;
     }
 
-    // FIND ADMIN ACCOUNT
+    // CASE-INSENSITIVE ACCOUNT LOOKUP
 
-    const user = await prisma.adminUser.findUnique({
+    const users = await prisma.adminUser.findMany({
       where: {
-        email,
+        email: {
+          equals: email,
+          mode: 'insensitive',
+        },
       },
+
+      take: 2,
 
       select: {
         id: true,
@@ -153,7 +180,12 @@ export async function POST(request: NextRequest) {
       },
     });
 
-    // VALIDATE ACCOUNT ELIGIBILITY
+    // REJECT AMBIGUOUS DUPLICATE ACCOUNTS
+
+    const user =
+      users.length === 1
+        ? users[0]
+        : null;
 
     const isEligibleAccount = Boolean(
       user &&
@@ -161,34 +193,35 @@ export async function POST(request: NextRequest) {
       isValidRole(user.role)
     );
 
-    // TIMING ATTACK PROTECTION
+    // PASSWORD TIMING PROTECTION
 
     const passwordHash =
       user && isEligibleAccount
         ? user.passwordHash
         : DUMMY_PASSWORD_HASH;
 
-    const isValidPassword = await bcrypt.compare(
-      password,
-      passwordHash
-    );
+    const isValidPassword =
+      await bcrypt.compare(
+        password,
+        passwordHash
+      );
 
-    // HANDLE FAILED LOGIN
+    // HANDLE INVALID CREDENTIALS
 
     if (
       !user ||
       !isEligibleAccount ||
       !isValidPassword
     ) {
-
-      // RECORD FAILED LOGIN WITHOUT SENSITIVE DATA
-
       await writeAuditLog({
-        action: AUDIT_ACTIONS.LOGIN_FAILED,
+        action:
+          AUDIT_ACTIONS.LOGIN_FAILED,
 
-        entityType: AUDIT_ENTITIES.SECURITY,
+        entityType:
+          AUDIT_ENTITIES.SECURITY,
 
-        reason: AUDIT_REASONS.INVALID_CREDENTIALS,
+        reason:
+          AUDIT_REASONS.INVALID_CREDENTIALS,
       });
 
       return loginError(
@@ -197,13 +230,26 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // CREATE SECURE ADMIN SESSION
+    // CREATE NEW SESSION
 
-    const token = await createSession(user.id);
+    const token = await createSession(
+      user.id
+    );
 
-    const cookieConfig = setSessionCookie(token);
+    // RESET ACCOUNT RATE LIMIT ONLY
 
-    // CREATE LOGIN RESPONSE
+    try {
+      await resetLoginRateLimit(email);
+    } catch {
+      console.error(
+        '[AUTH] Unable to reset login rate limit.'
+      );
+    }
+
+    // PREPARE SECURE SESSION COOKIE
+
+    const cookieConfig =
+      setSessionCookie(token);
 
     const response = NextResponse.json({
       success: true,
@@ -216,42 +262,49 @@ export async function POST(request: NextRequest) {
       },
     });
 
-    // SET SECURE SESSION COOKIE
-
     response.cookies.set(
       cookieConfig.name,
+
       cookieConfig.value,
+
       {
-        httpOnly: cookieConfig.httpOnly,
+        httpOnly:
+          cookieConfig.httpOnly,
 
-        secure: cookieConfig.secure,
+        secure:
+          cookieConfig.secure,
 
-        sameSite: cookieConfig.sameSite,
+        sameSite:
+          cookieConfig.sameSite,
 
-        maxAge: cookieConfig.maxAge,
+        maxAge:
+          cookieConfig.maxAge,
 
-        path: cookieConfig.path,
+        path:
+          cookieConfig.path,
       }
     );
 
-    // RECORD SUCCESSFUL LOGIN
+    // RECORD LOGIN SUCCESS
 
     await writeAuditLog({
       adminId: user.id,
 
-      action: AUDIT_ACTIONS.LOGIN_SUCCESS,
+      action:
+        AUDIT_ACTIONS.LOGIN_SUCCESS,
 
-      entityType: AUDIT_ENTITIES.ADMIN_USER,
+      entityType:
+        AUDIT_ENTITIES.ADMIN_USER,
 
-      entityId: user.id,
+      entityId:
+        user.id,
     });
 
-    return secureAdminResponse(response);
+    return secureAdminResponse(
+      response
+    );
 
   } catch {
-
-    // SAFE AUTHENTICATION ERROR LOGGING
-
     console.error(
       '[AUTH] Admin login request failed.'
     );

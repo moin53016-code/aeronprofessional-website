@@ -1,20 +1,18 @@
 import 'server-only';
 
+import { isIP } from 'node:net';
 import { prisma } from './db';
 
-// ==========================================
 // RATE LIMIT CONFIGURATION
-// ==========================================
 
 const ACCOUNT_MAX_ATTEMPTS = 5;
 const ACCOUNT_WINDOW_SECONDS = 15 * 60;
 
-const GLOBAL_MAX_ATTEMPTS = 60;
-const GLOBAL_WINDOW_SECONDS = 60;
+const IP_MAX_ATTEMPTS = 20;
+const IP_WINDOW_SECONDS = 15 * 60;
 
-// ==========================================
-// TYPES
-// ==========================================
+const GLOBAL_MAX_ATTEMPTS = 120;
+const GLOBAL_WINDOW_SECONDS = 60;
 
 interface RateLimitResult {
   allowed: boolean;
@@ -27,12 +25,11 @@ interface RateLimitRow {
   retryAfter: number;
 }
 
-// ==========================================
-// GENERATE PRIVATE ACCOUNT IDENTIFIER
-// ==========================================
+// SECURE PRIVATE IDENTIFIERS
 
-async function getAccountKey(
-  email: string
+async function getPrivateKey(
+  namespace: string,
+  value: string
 ): Promise<string> {
   const secret = process.env.AUTH_SECRET;
 
@@ -41,10 +38,6 @@ async function getAccountKey(
       'AUTH_SECRET is not configured securely.'
     );
   }
-
-  const normalizedEmail = email
-    .trim()
-    .toLowerCase();
 
   const encoder = new TextEncoder();
 
@@ -63,24 +56,50 @@ async function getAccountKey(
     'HMAC',
     key,
     encoder.encode(
-      `login-rate-limit:${normalizedEmail}`
+      `login-rate-limit:${namespace}:${value}`
     )
   );
 
-  const hash = Array.from(
-    new Uint8Array(signature)
-  )
+  const hash = Array.from(new Uint8Array(signature))
     .map((byte) =>
       byte.toString(16).padStart(2, '0')
     )
     .join('');
 
-  return `account:${hash}`;
+  return `${namespace}:${hash}`;
 }
 
-// ==========================================
+// NORMALIZE ACCOUNT EMAIL
+
+function normalizeEmail(email: string): string {
+  return email.trim().toLowerCase();
+}
+
+// TRUST VERCEL-PROVIDED IP ONLY
+
+function getClientIp(request: Request): string | null {
+  if (process.env.VERCEL !== '1') {
+    return null;
+  }
+
+  const raw = request.headers.get(
+    'x-forwarded-for'
+  );
+
+  if (!raw) {
+    return null;
+  }
+
+  const ip = raw.split(',')[0]?.trim();
+
+  if (!ip || !isIP(ip)) {
+    return null;
+  }
+
+  return ip;
+}
+
 // ATOMIC DATABASE RATE LIMIT
-// ==========================================
 
 async function consumeRateLimit(
   key: string,
@@ -154,8 +173,7 @@ async function consumeRateLimit(
     );
   }
 
-  const allowed =
-    result.attempts <= maxAttempts;
+  const allowed = result.attempts <= maxAttempts;
 
   return {
     allowed,
@@ -171,14 +189,38 @@ async function consumeRateLimit(
   };
 }
 
-// ==========================================
-// CHECK ADMIN LOGIN RATE LIMIT
-// ==========================================
+// CHECK LOGIN RATE LIMIT
 
 export async function checkLoginRateLimit(
-  email: string
+  email: string,
+  request: Request
 ): Promise<RateLimitResult> {
-  // APPLY OVERALL LOGIN LIMIT FIRST
+  const limits: RateLimitResult[] = [];
+
+  // IP-BASED RATE LIMIT
+
+  const ip = getClientIp(request);
+
+  if (ip) {
+    const ipKey = await getPrivateKey(
+      'ip',
+      ip
+    );
+
+    const ipLimit = await consumeRateLimit(
+      ipKey,
+      IP_MAX_ATTEMPTS,
+      IP_WINDOW_SECONDS
+    );
+
+    if (!ipLimit.allowed) {
+      return ipLimit;
+    }
+
+    limits.push(ipLimit);
+  }
+
+  // GLOBAL RATE LIMIT
 
   const globalLimit = await consumeRateLimit(
     'global:admin-login',
@@ -190,12 +232,14 @@ export async function checkLoginRateLimit(
     return globalLimit;
   }
 
-  // GENERATE ACCOUNT-SPECIFIC IDENTIFIER
+  limits.push(globalLimit);
 
-  const accountKey =
-    await getAccountKey(email);
+  // ACCOUNT-BASED RATE LIMIT
 
-  // APPLY ACCOUNT-SPECIFIC LOGIN LIMIT
+  const accountKey = await getPrivateKey(
+    'account',
+    normalizeEmail(email)
+  );
 
   const accountLimit = await consumeRateLimit(
     accountKey,
@@ -207,27 +251,44 @@ export async function checkLoginRateLimit(
     return accountLimit;
   }
 
+  limits.push(accountLimit);
+
   return {
     allowed: true,
 
     remaining: Math.min(
-      globalLimit.remaining,
-      accountLimit.remaining
+      ...limits.map(
+        (limit) => limit.remaining
+      )
     ),
 
     retryAfter: 0,
   };
 }
 
-// ==========================================
-// CLEAN UP EXPIRED RATE LIMIT RECORDS
-// ==========================================
+// RESET ACCOUNT LIMIT AFTER SUCCESSFUL LOGIN
+
+export async function resetLoginRateLimit(
+  email: string
+): Promise<void> {
+  const accountKey = await getPrivateKey(
+    'account',
+    normalizeEmail(email)
+  );
+
+  await prisma.adminLoginRateLimit.deleteMany({
+    where: {
+      key: accountKey,
+    },
+  });
+}
+
+// CLEANUP EXPIRED RATE LIMITS
 
 export async function cleanupExpiredLoginLimits():
   Promise<number> {
   return prisma.$executeRaw`
     DELETE FROM "admin_login_rate_limits"
-
     WHERE "expires_at" < CURRENT_TIMESTAMP
       - INTERVAL '1 day'
   `;
