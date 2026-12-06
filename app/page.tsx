@@ -13,7 +13,6 @@ import {
 import StorefrontClient from './storefront-client';
 
 export const dynamic = 'force-dynamic';
-
 export const revalidate = 0;
 
 // PUBLIC WEBSITE DATA TYPES
@@ -22,7 +21,7 @@ interface PublicData {
   products: Product[];
   categories: Category[];
   promoSlides: PromoSlide[];
-  settings: SiteSettings;
+  settings: SiteSettings[];
 
   faqs: Array<{
     question: string;
@@ -33,8 +32,7 @@ interface PublicData {
 // DEFAULT WEBSITE SETTINGS
 
 const defaultSettings: SiteSettings = {
-  brandName:
-    'AERON PROFESSIONAL',
+  brandName: 'AERON PROFESSIONAL',
 
   instagramUrl:
     'https://instagram.com/aeronproffessional',
@@ -83,8 +81,6 @@ const defaultSettings: SiteSettings = {
   footerText: '',
 };
 
-// PUBLIC SETTINGS KEYS
-
 const PUBLIC_SETTING_KEYS =
   Object.keys(defaultSettings);
 
@@ -93,10 +89,7 @@ const PUBLIC_SETTING_KEYS =
 function isValidHttpsUrl(
   value: string | null | undefined
 ): value is string {
-
-  if (!value) {
-    return false;
-  }
+  if (!value) return false;
 
   try {
     const url = new URL(value);
@@ -107,35 +100,31 @@ function isValidHttpsUrl(
       !url.username &&
       !url.password
     );
-
   } catch {
     return false;
   }
 }
 
-// NORMALIZE OPTIONAL SUPPORT URL
-
 function getSafeSupportUrl(
   value: string | undefined
 ): string {
-
-  const cleaned =
-    value?.trim() ?? '';
+  const cleaned = value?.trim() ?? '';
 
   return isValidHttpsUrl(cleaned)
-
     ? cleaned
-
     : '';
 }
 
 // LOAD PUBLIC WEBSITE DATA
 
-async function getPublicData():
-  Promise<PublicData> {
-
-  const { prisma } =
-    await import('@/lib/db');
+async function getPublicData(): Promise<{
+  products: Product[];
+  categories: Category[];
+  promoSlides: PromoSlide[];
+  settings: SiteSettings;
+  faqs: PublicData['faqs'];
+}> {
+  const { prisma } = await import('@/lib/db');
 
   const now = new Date();
 
@@ -152,13 +141,10 @@ async function getPublicData():
     prisma.product.findMany({
       where: {
         status: {
-          in: [
-            'ACTIVE',
-            'SOLD_OUT',
-          ],
+          in: ['ACTIVE', 'SOLD_OUT'],
         },
 
-        // CATEGORY VISIBILITY PROTECTION
+        // CATEGORY VISIBILITY
 
         OR: [
           {
@@ -182,31 +168,18 @@ async function getPublicData():
 
       select: {
         id: true,
-
         name: true,
-
         slug: true,
-
         priceInPaise: true,
-
         originalPriceInPaise: true,
-
         status: true,
-
         isFeatured: true,
-
         isNew: true,
-
         displayOrder: true,
-
         badgeText: true,
-
         primaryImageUrl: true,
-
         description: true,
-
         shortDescription: true,
-
         publishedAt: true,
 
         // PRODUCT IMAGES
@@ -237,7 +210,7 @@ async function getPublicData():
           ],
         },
 
-        // ASSIGNED PRODUCT CATEGORIES
+        // PRODUCT CATEGORIES
 
         categories: {
           select: {
@@ -245,8 +218,7 @@ async function getPublicData():
           },
         },
 
-        // PRODUCT-SPECIFIC PURCHASE LINKS
-        // NO GLOBAL MARKETPLACE LINKS
+        // PRODUCT-SPECIFIC MARKETPLACES
 
         purchaseLinks: {
           where: {
@@ -255,17 +227,11 @@ async function getPublicData():
 
           select: {
             id: true,
-
             name: true,
-
             slug: true,
-
             url: true,
-
             tagline: true,
-
             badgeText: true,
-
             displayOrder: true,
           },
 
@@ -274,6 +240,56 @@ async function getPublicData():
             { createdAt: 'asc' },
             { id: 'asc' },
           ],
+        },
+
+        // ACTIVE PRODUCT PROMOTIONS
+
+        discountProducts: {
+          where: {
+            campaign: {
+              isActive: true,
+
+              discountLabel: {
+                not: null,
+              },
+
+              AND: [
+                {
+                  OR: [
+                    { startsAt: null },
+
+                    {
+                      startsAt: {
+                        lte: now,
+                      },
+                    },
+                  ],
+                },
+
+                {
+                  OR: [
+                    { endsAt: null },
+
+                    {
+                      endsAt: {
+                        gte: now,
+                      },
+                    },
+                  ],
+                },
+              ],
+            },
+          },
+
+          select: {
+            campaign: {
+              select: {
+                id: true,
+                discountLabel: true,
+                createdAt: true,
+              },
+            },
+          },
         },
       },
 
@@ -288,23 +304,16 @@ async function getPublicData():
     prisma.category.findMany({
       where: {
         isPublished: true,
-
         isVisible: true,
       },
 
       select: {
         id: true,
-
         name: true,
-
         slug: true,
-
         label: true,
-
         imageUrl: true,
-
         description: true,
-
         displayOrder: true,
       },
 
@@ -323,9 +332,7 @@ async function getPublicData():
         AND: [
           {
             OR: [
-              {
-                startsAt: null,
-              },
+              { startsAt: null },
 
               {
                 startsAt: {
@@ -337,9 +344,7 @@ async function getPublicData():
 
           {
             OR: [
-              {
-                endsAt: null,
-              },
+              { endsAt: null },
 
               {
                 endsAt: {
@@ -353,17 +358,11 @@ async function getPublicData():
 
       select: {
         id: true,
-
         eyebrow: true,
-
         title: true,
-
         description: true,
-
         imageUrl: true,
-
         buttonLabel: true,
-
         buttonTarget: true,
       },
 
@@ -384,7 +383,6 @@ async function getPublicData():
 
       select: {
         key: true,
-
         value: true,
       },
     }),
@@ -398,7 +396,6 @@ async function getPublicData():
 
       select: {
         question: true,
-
         answer: true,
       },
 
@@ -423,14 +420,12 @@ async function getPublicData():
   const products: Product[] =
     dbProducts.map((product) => {
 
-      // RESOLVE VISIBLE PRODUCT CATEGORIES
+      // RESOLVE VISIBLE CATEGORIES
 
       const assignedCategories =
         product.categories
           .map((item) =>
-            categoryLookup.get(
-              item.categoryId
-            )
+            categoryLookup.get(item.categoryId)
           )
           .filter(
             (
@@ -441,9 +436,7 @@ async function getPublicData():
           )
           .sort(
             (a, b) =>
-              a.displayOrder -
-                b.displayOrder ||
-
+              a.displayOrder - b.displayOrder ||
               a.id.localeCompare(b.id)
           );
 
@@ -463,19 +456,17 @@ async function getPublicData():
         ),
       ];
 
-      // PRIMARY CATEGORY
-
       const primaryCategory =
         assignedCategories[0];
 
-      // PRIMARY IMAGE
+      // PRIMARY PRODUCT IMAGE
 
       const primaryImage =
         product.images.find(
           (image) => image.isPrimary
         ) ?? product.images[0];
 
-      // MAP ONLY CURRENT PRODUCT MARKETPLACE LINKS
+      // PRODUCT-SPECIFIC MARKETPLACE LINKS
 
       const marketplaceLinks: MarketplaceLink[] =
         product.purchaseLinks.flatMap<MarketplaceLink>(
@@ -493,37 +484,56 @@ async function getPublicData():
 
             return [
               {
-                marketplaceId:
-                  link.id,
+                marketplaceId: link.id,
 
-                marketplaceName:
-                  link.name,
+                marketplaceName: link.name,
 
-                marketplaceSlug:
-                  link.slug,
+                marketplaceSlug: link.slug,
 
-                url:
-                  safeUrl,
+                url: safeUrl,
 
                 tagline:
-                  link.tagline ??
-                  undefined,
+                  link.tagline ?? undefined,
 
                 badgeText:
-                  link.badgeText ??
-                  undefined,
+                  link.badgeText ?? undefined,
 
-                buttonText:
-                  'BUY NOW',
+                buttonText: 'BUY NOW',
 
-                displayOrder:
-                  link.displayOrder,
+                displayOrder: link.displayOrder,
               },
             ];
           }
         );
 
-      // PREVENT INVALID DISCOUNT DISPLAY
+      // SELECT ACTIVE PROMOTIONAL CAMPAIGN
+      // NEWEST VALID CAMPAIGN GETS PRIORITY
+
+      const activeCampaign =
+        product.discountProducts
+          .map((item) => item.campaign)
+          .filter((campaign) =>
+            Boolean(campaign.discountLabel?.trim())
+          )
+          .sort(
+            (a, b) =>
+              b.createdAt.getTime() -
+                a.createdAt.getTime() ||
+              a.id.localeCompare(b.id)
+          )[0];
+
+      // PROMOTIONAL BADGE OVERRIDES NORMAL BADGE
+      // ONLY WHILE CAMPAIGN IS EFFECTIVE
+
+      const promotionalBadge =
+        activeCampaign?.discountLabel?.trim();
+
+      const productBadge =
+        promotionalBadge ||
+        product.badgeText?.trim() ||
+        undefined;
+
+      // PRESERVE ACTUAL PRODUCT PRICING
 
       const originalPrice =
         product.originalPriceInPaise !== null &&
@@ -537,14 +547,11 @@ async function getPublicData():
       // PUBLIC PRODUCT DATA
 
       return {
-        id:
-          product.id,
+        id: product.id,
 
-        name:
-          product.name,
+        name: product.name,
 
-        slug:
-          product.slug,
+        slug: product.slug,
 
         category:
           primaryCategory?.name ?? '',
@@ -553,7 +560,6 @@ async function getPublicData():
           primaryCategory?.id,
 
         categoryIds,
-
         categoryNames,
 
         price:
@@ -564,18 +570,13 @@ async function getPublicData():
         status:
           product.status as Product['status'],
 
-        isFeatured:
-          product.isFeatured,
+        isFeatured: product.isFeatured,
 
-        isNew:
-          product.isNew,
+        isNew: product.isNew,
 
-        displayOrder:
-          product.displayOrder,
+        displayOrder: product.displayOrder,
 
-        badge:
-          product.badgeText ??
-          undefined,
+        badge: productBadge,
 
         image:
           primaryImage?.url ??
@@ -591,21 +592,17 @@ async function getPublicData():
           product.description,
 
         shortDescription:
-          product.shortDescription ??
-          undefined,
+          product.shortDescription ?? undefined,
 
         specs:
           product.specifications.map(
             (specification) =>
               specification.value
-
                 ? `${specification.label}: ${specification.value}`
-
                 : specification.label
           ),
 
-        // NO GLOBAL FALLBACK
-        // EMPTY ARRAY IF NO LINKS ARE ASSIGNED
+        // NO GLOBAL MARKETPLACE FALLBACK
 
         marketplaceLinks,
 
@@ -614,72 +611,57 @@ async function getPublicData():
       };
     });
 
-  // MAP PUBLIC CATEGORIES
+  // PUBLIC CATEGORIES
 
   const categories: Category[] =
     dbCategories.map((category) => ({
-      id:
-        category.id,
+      id: category.id,
 
-      name:
-        category.name,
+      name: category.name,
 
-      slug:
-        category.slug,
+      slug: category.slug,
 
-      label:
-        category.label,
+      label: category.label,
 
-      img:
-        category.imageUrl ?? '',
+      img: category.imageUrl ?? '',
 
       description:
-        category.description ??
-        undefined,
+        category.description ?? undefined,
 
       displayOrder:
         category.displayOrder,
     }));
 
-  // MAP HOMEPAGE BANNERS
+  // PUBLIC HOMEPAGE BANNERS
 
   const promoSlides: PromoSlide[] =
     dbBanners.map((banner) => ({
-      id:
-        banner.id,
+      id: banner.id,
 
-      eyebrow:
-        banner.eyebrow,
+      eyebrow: banner.eyebrow,
 
-      title:
-        banner.title,
+      title: banner.title,
 
-      copy:
-        banner.description,
+      copy: banner.description,
 
-      img:
-        banner.imageUrl,
+      img: banner.imageUrl,
 
       buttonLabel:
-        banner.buttonLabel ??
-        undefined,
+        banner.buttonLabel ?? undefined,
 
       buttonTarget:
-        banner.buttonTarget ??
-        undefined,
+        banner.buttonTarget ?? undefined,
     }));
 
-  // CONVERT DATABASE SETTINGS
+  // DATABASE SETTINGS
 
-  const settingsMap:
-    Record<string, string> =
-      Object.fromEntries(
-        dbSettings.map((setting) => [
-          setting.key,
-
-          setting.value ?? '',
-        ])
-      );
+  const settingsMap: Record<string, string> =
+    Object.fromEntries(
+      dbSettings.map((setting) => [
+        setting.key,
+        setting.value ?? '',
+      ])
+    );
 
   // DYNAMIC WEBSITE SETTINGS
 
@@ -742,11 +724,8 @@ async function getPublicData():
 
     announcementBarVisible:
       settingsMap.announcementBarVisible === undefined
-
         ? defaultSettings.announcementBarVisible
-
-        : settingsMap.announcementBarVisible ===
-          'true',
+        : settingsMap.announcementBarVisible === 'true',
 
     seoTitle:
       settingsMap.seoTitle ??
@@ -763,13 +742,9 @@ async function getPublicData():
 
   return {
     products,
-
     categories,
-
     promoSlides,
-
     settings,
-
     faqs: dbFaqs,
   };
 }
@@ -833,29 +808,24 @@ function WebsiteUnavailable() {
 // MAIN PUBLIC WEBSITE
 
 export default async function Home() {
-
-  let data: PublicData;
-
   try {
+    const data = await getPublicData();
 
-    data = await getPublicData();
+    return (
+      <StorefrontClient
+        products={data.products}
+        categories={data.categories}
+        promoSlides={data.promoSlides}
+        settings={data.settings}
+        faqs={data.faqs}
+      />
+    );
 
   } catch {
-
     console.error(
       '[STOREFRONT] Unable to load public website data.'
     );
 
     return <WebsiteUnavailable />;
   }
-
-  return (
-    <StorefrontClient
-      products={data.products}
-      categories={data.categories}
-      promoSlides={data.promoSlides}
-      settings={data.settings}
-      faqs={data.faqs}
-    />
-  );
 }
