@@ -1,65 +1,49 @@
 import 'server-only';
 
-import { SignJWT, jwtVerify } from 'jose';
+import { SignJWT } from 'jose';
 import { cookies } from 'next/headers';
+
 import { prisma } from './db';
 
-// ==========================================
-// SESSION CONFIGURATION
-// ==========================================
+import {
+  COOKIE_NAME,
+  SESSION_DURATION,
+  SESSION_IDLE_TIMEOUT,
+  SESSION_REFRESH_INTERVAL,
+  MAX_TOKEN_LENGTH,
+  getAuthSecret,
+  verifySessionToken,
+} from './session-config';
 
-const COOKIE_NAME = 'aeron_admin_session';
-
-const SESSION_DURATION = 24 * 60 * 60;
-
-// ==========================================
-// VALIDATE AUTH SECRET
-// ==========================================
-
-function getSecret() {
-  const secret = process.env.AUTH_SECRET;
-
-  if (!secret || secret.length < 32) {
-    throw new Error(
-      'AUTH_SECRET must contain at least 32 characters.'
-    );
-  }
-
-  return new TextEncoder().encode(secret);
-}
-
-// ==========================================
 // HASH SESSION TOKEN
-// ==========================================
 
 async function hashSessionToken(
   token: string
 ): Promise<string> {
-  const encoded = new TextEncoder().encode(token);
+  const encoded = new TextEncoder()
+    .encode(token);
 
   const digest = await crypto.subtle.digest(
     'SHA-256',
     encoded
   );
 
-  return Array.from(new Uint8Array(digest))
+  return Array.from(
+    new Uint8Array(digest)
+  )
     .map((byte) =>
       byte.toString(16).padStart(2, '0')
     )
     .join('');
 }
 
-// ==========================================
-// CREATE ADMIN SESSION
-// ==========================================
+// CREATE SECURE ADMIN SESSION
 
 export async function createSession(
   userId: string
 ): Promise<string> {
-  const issuedAt = Math.floor(Date.now() / 1000);
-
-  const expiresAt = new Date(
-    (issuedAt + SESSION_DURATION) * 1000
+  const issuedAt = Math.floor(
+    Date.now() / 1000
   );
 
   const token = await new SignJWT({
@@ -74,11 +58,16 @@ export async function createSession(
     .setExpirationTime(
       issuedAt + SESSION_DURATION
     )
-    .sign(getSecret());
+    .sign(getAuthSecret());
 
-  // NEVER STORE THE ORIGINAL JWT IN DATABASE
+  const tokenHash =
+    await hashSessionToken(token);
 
-  const tokenHash = await hashSessionToken(token);
+  const expiresAt = new Date(
+    (issuedAt + SESSION_IDLE_TIMEOUT) * 1000
+  );
+
+  // STORE ONLY THE HASHED TOKEN
 
   await prisma.adminSession.create({
     data: {
@@ -91,9 +80,7 @@ export async function createSession(
   return token;
 }
 
-// ==========================================
 // VERIFY ADMIN SESSION
-// ==========================================
 
 export async function getSession() {
   const cookieStore = await cookies();
@@ -102,108 +89,120 @@ export async function getSession() {
     COOKIE_NAME
   )?.value;
 
-  if (!token || token.length > 4096) {
+  if (!token || token.length > MAX_TOKEN_LENGTH) {
     return null;
   }
 
-  try {
-    // VERIFY JWT SIGNATURE AND REQUIRED CLAIMS
+  // VERIFY JWT SIGNATURE AND CLAIMS
 
-    const { payload } = await jwtVerify(
-      token,
-      getSecret(),
-      {
-        algorithms: ['HS256'],
+  const claims = await verifySessionToken(
+    token
+  );
 
-        requiredClaims: [
-          'userId',
-          'jti',
-          'iat',
-          'exp',
-        ],
-      }
-    );
+  if (!claims) {
+    return null;
+  }
 
-    if (
-      typeof payload.userId !== 'string' ||
-      !payload.userId ||
-      typeof payload.jti !== 'string' ||
-      !payload.jti ||
-      typeof payload.iat !== 'number' ||
-      typeof payload.exp !== 'number'
-    ) {
-      return null;
-    }
+  // HASH TOKEN BEFORE DATABASE LOOKUP
 
-    // VALIDATE TOKEN LIFETIME
+  const tokenHash =
+    await hashSessionToken(token);
 
-    const now = Math.floor(Date.now() / 1000);
+  // VERIFY DATABASE SESSION
 
-    if (
-      payload.iat > now ||
-      payload.exp <= payload.iat ||
-      payload.exp - payload.iat >
-        SESSION_DURATION
-    ) {
-      return null;
-    }
+  const session =
+    await prisma.adminSession.findUnique({
+      where: {
+        token: tokenHash,
+      },
 
-    // HASH TOKEN BEFORE DATABASE LOOKUP
+      include: {
+        user: {
+          select: {
+            id: true,
+            email: true,
+            name: true,
+            role: true,
+            isActive: true,
+          },
+        },
+      },
+    });
 
-    const tokenHash =
-      await hashSessionToken(token);
+  const now = new Date();
 
-    // VERIFY SESSION AGAINST DATABASE
+  if (
+    !session ||
+    session.userId !== claims.userId ||
+    session.expiresAt <= now ||
+    !session.user.isActive ||
+    claims.exp * 1000 <= now.getTime()
+  ) {
+    return null;
+  }
 
-    const session =
-      await prisma.adminSession.findUnique({
+  // CALCULATE SLIDING SESSION EXPIRY
+
+  const absoluteExpiry =
+    claims.exp * 1000;
+
+  const nextIdleExpiry = Math.min(
+    now.getTime() +
+      SESSION_IDLE_TIMEOUT * 1000,
+
+    absoluteExpiry
+  );
+
+  // REFRESH SESSION AT MOST APPROXIMATELY
+  // ONCE PER MINUTE TO REDUCE DATABASE WRITES
+
+  if (
+    nextIdleExpiry -
+      session.expiresAt.getTime() >=
+    SESSION_REFRESH_INTERVAL * 1000
+  ) {
+    const refreshed =
+      await prisma.adminSession.updateMany({
         where: {
+          id: session.id,
+
           token: tokenHash,
+
+          expiresAt: {
+            gt: now,
+          },
+
+          user: {
+            isActive: true,
+          },
         },
 
-        include: {
-          user: {
-            select: {
-              id: true,
-              email: true,
-              name: true,
-              role: true,
-              isActive: true,
-            },
-          },
+        data: {
+          expiresAt: new Date(
+            nextIdleExpiry
+          ),
         },
       });
 
-    // VALIDATE SESSION AND ADMIN ACCOUNT
+    // NEVER RESTORE REVOKED OR EXPIRED SESSIONS
 
-    if (
-      !session ||
-      session.userId !== payload.userId ||
-      session.expiresAt <= new Date() ||
-      !session.user.isActive
-    ) {
+    if (refreshed.count !== 1) {
       return null;
     }
-
-    return {
-      user: session.user,
-      token,
-    };
-  } catch {
-    // DO NOT EXPOSE TOKENS OR SENSITIVE ERROR DETAILS
-
-    return null;
   }
+
+  return {
+    user: session.user,
+    token,
+  };
 }
 
-// ==========================================
 // REVOKE ADMIN SESSION
-// ==========================================
 
 export async function deleteSession(
   token: string
-) {
-  if (!token || token.length > 4096) {
+): Promise<void> {
+  if (!token || token.length > MAX_TOKEN_LENGTH) {
     return;
   }
 
@@ -217,7 +216,7 @@ export async function deleteSession(
           token: tokenHash,
         },
         {
-          // ALLOW CLEANUP OF LEGACY RAW TOKEN
+          // CLEANUP LEGACY RAW TOKENS
 
           token,
         },
@@ -226,9 +225,7 @@ export async function deleteSession(
   });
 }
 
-// ==========================================
 // CREATE SECURE SESSION COOKIE
-// ==========================================
 
 export function setSessionCookie(
   token: string
@@ -251,9 +248,7 @@ export function setSessionCookie(
   };
 }
 
-// ==========================================
 // CLEAR SESSION COOKIE
-// ==========================================
 
 export function clearSessionCookie() {
   return {

@@ -1,41 +1,27 @@
-import { NextResponse } from 'next/server';
-import type { NextRequest } from 'next/server';
+import {
+  NextResponse,
+  type NextRequest,
+} from 'next/server';
 
-import { jwtVerify } from 'jose/jwt/verify';
+import {
+  COOKIE_NAME,
+  verifySessionToken,
+} from '@/lib/session-config';
 
-import { csrfGuard } from '@/lib/csrf';
+import {
+  csrfGuard,
+} from '@/lib/csrf';
 
-// ==========================================
-// SESSION CONFIGURATION
-// ==========================================
+// DEVELOPMENT ENVIRONMENT
 
-const COOKIE_NAME = 'aeron_admin_session';
+const IS_DEVELOPMENT =
+  process.env.NODE_ENV === 'development';
 
-const SESSION_DURATION = 24 * 60 * 60;
-
-// ==========================================
-// VALIDATE AUTH SECRET
-// ==========================================
-
-function getSecret() {
-  const secret = process.env.AUTH_SECRET;
-
-  if (!secret || secret.length < 32) {
-    throw new Error(
-      'AUTH_SECRET is not configured securely.'
-    );
-  }
-
-  return new TextEncoder().encode(secret);
-}
-
-// ==========================================
 // SECURE ADMIN RESPONSE HEADERS
-// ==========================================
 
 function preventCaching(
   response: NextResponse
-) {
+): NextResponse {
   response.headers.set(
     'Cache-Control',
     'no-store, no-cache, must-revalidate, private'
@@ -64,225 +50,285 @@ function preventCaching(
   return response;
 }
 
-// ==========================================
-// FORWARD AUTHORIZED REQUEST
-// ==========================================
+// CREATE NONCE FOR ADMIN PAGE CSP
 
-function forwardRequest(
-  requestHeaders: Headers
-) {
-  const response = NextResponse.next({
-    request: {
-      headers: requestHeaders,
-    },
-  });
+function createNonce(): string {
+  const bytes = crypto.getRandomValues(
+    new Uint8Array(16)
+  );
 
-  return preventCaching(response);
+  return btoa(
+    String.fromCharCode(...bytes)
+  );
 }
 
-// ==========================================
-// ADMIN SECURITY MIDDLEWARE
-// ==========================================
+// ADMIN CONTENT SECURITY POLICY
+
+function createAdminCsp(
+  nonce: string
+): string {
+  return [
+    "default-src 'self'",
+
+    `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'`,
+
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+
+    "img-src 'self' https: data: blob:",
+
+    "font-src 'self' https: data:",
+
+    "connect-src 'self'",
+
+    "object-src 'none'",
+
+    "base-uri 'self'",
+
+    "form-action 'self'",
+
+    "frame-ancestors 'none'",
+
+    "frame-src 'none'",
+
+    "worker-src 'self' blob:",
+
+    "manifest-src 'self'",
+  ].join('; ');
+}
+
+// FORWARD AUTHORIZED REQUEST
+
+function forwardRequest(
+  requestHeaders: Headers,
+  isApi: boolean
+): NextResponse {
+  let csp: string | null = null;
+
+  // STRICT NONCE-BASED CSP FOR PRODUCTION
+  // ADMIN HTML PAGES
+
+  if (!isApi && !IS_DEVELOPMENT) {
+    const nonce = createNonce();
+
+    csp = createAdminCsp(
+      nonce
+    );
+
+    requestHeaders.set(
+      'x-nonce',
+      nonce
+    );
+
+    requestHeaders.set(
+      'Content-Security-Policy',
+      csp
+    );
+  }
+
+  const response =
+    NextResponse.next({
+      request: {
+        headers: requestHeaders,
+      },
+    });
+
+  if (csp) {
+    response.headers.set(
+      'Content-Security-Policy',
+      csp
+    );
+  }
+
+  return preventCaching(
+    response
+  );
+}
+
+// HANDLE UNAUTHORIZED REQUESTS
+
+function unauthorized(
+  request: NextRequest,
+  isApi: boolean
+): NextResponse {
+  const response = isApi
+
+    ? NextResponse.json(
+        {
+          success: false,
+
+          error:
+            'Unauthorized. Please log in.',
+        },
+
+        {
+          status: 401,
+        }
+      )
+
+    : NextResponse.redirect(
+        new URL(
+          '/admin/login',
+          request.url
+        )
+      );
+
+  // CLEAR INVALID SESSION COOKIE
+
+  response.cookies.set(
+    COOKIE_NAME,
+
+    '',
+
+    {
+      httpOnly: true,
+
+      secure:
+        process.env.NODE_ENV === 'production',
+
+      sameSite: 'strict',
+
+      maxAge: 0,
+
+      expires: new Date(0),
+
+      path: '/',
+    }
+  );
+
+  return preventCaching(
+    response
+  );
+}
+
+// MAIN SECURITY MIDDLEWARE
 
 export async function middleware(
   request: NextRequest
 ) {
-  const { pathname } = request.nextUrl;
+  const { pathname } =
+    request.nextUrl;
 
   const isApi =
     pathname === '/api/admin' ||
     pathname.startsWith('/api/admin/');
 
-  const isLogin =
-    pathname === '/admin/login';
+  const isAdmin =
+    pathname === '/admin' ||
+    pathname.startsWith('/admin/');
 
-  const requestHeaders = new Headers(
-    request.headers
-  );
+  // NEVER PROTECT PUBLIC WEBSITE ROUTES
 
-  // ========================================
-  // PREVENT CLIENT HEADER SPOOFING
-  // ========================================
+  if (!isApi && !isAdmin) {
+    return NextResponse.next();
+  }
+
+  const requestHeaders =
+    new Headers(
+      request.headers
+    );
+
+  // REMOVE CLIENT-SUPPLIED INTERNAL HEADERS
 
   requestHeaders.delete(
     'x-aeron-login-page'
   );
 
-  // ========================================
-  // GLOBAL ADMIN API CSRF PROTECTION
-  // ========================================
+  requestHeaders.delete(
+    'x-nonce'
+  );
+
+  requestHeaders.delete(
+    'content-security-policy'
+  );
+
+  // GLOBAL CSRF PROTECTION FOR ADMIN APIS
 
   if (isApi) {
-    const denied = csrfGuard(request);
+    const denied =
+      csrfGuard(request);
 
     if (denied) {
-      return preventCaching(denied);
+      return preventCaching(
+        denied
+      );
     }
   }
 
-  // ========================================
-  // ALLOW ACCESS TO ADMIN LOGIN PAGE
-  // ========================================
+  // ALLOW ADMIN LOGIN PAGE
 
-  if (isLogin) {
+  if (pathname === '/admin/login') {
     requestHeaders.set(
       'x-aeron-login-page',
       'true'
     );
 
     return forwardRequest(
-      requestHeaders
+      requestHeaders,
+      false
     );
   }
 
-  // ========================================
   // ALLOW AUTHENTICATION ENDPOINTS
   // AFTER CSRF VALIDATION
-  // ========================================
 
   if (
     pathname === '/api/admin/auth/login' ||
     pathname === '/api/admin/auth/logout'
   ) {
     return forwardRequest(
-      requestHeaders
+      requestHeaders,
+      true
     );
   }
 
-  // ========================================
-  // READ ADMIN SESSION COOKIE
-  // ========================================
+  // VERIFY SESSION COOKIE
 
-  const token = request.cookies.get(
-    COOKIE_NAME
-  )?.value;
+  const token =
+    request.cookies.get(
+      COOKIE_NAME
+    )?.value;
+
+  if (!token) {
+    return unauthorized(
+      request,
+      isApi
+    );
+  }
 
   try {
-    // REJECT MISSING OR OVERSIZED TOKENS
+    const session =
+      await verifySessionToken(
+        token
+      );
 
-    if (!token || token.length > 4096) {
-      throw new Error(
-        'Invalid admin session.'
+    if (!session) {
+      return unauthorized(
+        request,
+        isApi
       );
     }
 
-    // ======================================
-    // VERIFY JWT SIGNATURE
-    // ======================================
-
-    const { payload } = await jwtVerify(
-      token,
-      getSecret(),
-      {
-        algorithms: ['HS256'],
-
-        requiredClaims: [
-          'userId',
-          'jti',
-          'iat',
-          'exp',
-        ],
-      }
-    );
-
-    // ======================================
-    // VALIDATE JWT CLAIM TYPES
-    // ======================================
-
-    if (
-      typeof payload.userId !== 'string' ||
-      !payload.userId ||
-      typeof payload.jti !== 'string' ||
-      !payload.jti ||
-      typeof payload.iat !== 'number' ||
-      typeof payload.exp !== 'number'
-    ) {
-      throw new Error(
-        'Invalid session claims.'
-      );
-    }
-
-    // ======================================
-    // VALIDATE SESSION LIFETIME
-    // ======================================
-
-    const now = Math.floor(
-      Date.now() / 1000
-    );
-
-    if (
-      payload.iat > now ||
-      payload.exp <= payload.iat ||
-      payload.exp - payload.iat >
-        SESSION_DURATION
-    ) {
-      throw new Error(
-        'Invalid session lifetime.'
-      );
-    }
-
-    // ======================================
-    // FORWARD FOR DATABASE SESSION CHECK
-    // ======================================
+    // SERVER-SIDE DATABASE SESSION AND
+    // PERMISSION CHECKS REMAIN MANDATORY
 
     return forwardRequest(
-      requestHeaders
+      requestHeaders,
+      isApi
     );
 
   } catch {
-    // ======================================
-    // HANDLE UNAUTHORIZED REQUEST
-    // ======================================
-
-    const response = isApi
-      ? NextResponse.json(
-          {
-            success: false,
-
-            error:
-              'Unauthorized. Please log in.',
-          },
-          {
-            status: 401,
-          }
-        )
-      : NextResponse.redirect(
-          new URL(
-            '/admin/login',
-            request.url
-          )
-        );
-
-    // ======================================
-    // CLEAR INVALID SESSION COOKIE
-    // ======================================
-
-    response.cookies.set(
-      COOKIE_NAME,
-      '',
-      {
-        httpOnly: true,
-
-        secure:
-          process.env.NODE_ENV === 'production',
-
-        sameSite: 'strict',
-
-        maxAge: 0,
-
-        expires: new Date(0),
-
-        path: '/',
-      }
+    console.error(
+      '[SECURITY] Admin session verification failed.'
     );
 
-    return preventCaching(response);
+    return unauthorized(
+      request,
+      isApi
+    );
   }
 }
 
-// ==========================================
-// PROTECTED ADMIN ROUTES
-// ==========================================
+// PROTECT ADMIN ROUTES ONLY
 
 export const config = {
   matcher: [
