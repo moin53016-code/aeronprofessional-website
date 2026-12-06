@@ -7,20 +7,16 @@ import type {
 } from '@/types';
 
 import {
-  normalizeMarketplaceUrl,
-} from '@/lib/marketplace-url';
+  normalizePurchaseUrl,
+} from '@/lib/product-marketplace';
 
 import StorefrontClient from './storefront-client';
 
 export const dynamic = 'force-dynamic';
+
 export const revalidate = 0;
 
-// MARKETPLACE CONFIGURATION
-
-const PRODUCT_LINKS_ENABLED =
-  process.env.MARKETPLACE_PRODUCT_LINKS_ENABLED === 'true';
-
-// PUBLIC WEBSITE DATA
+// PUBLIC WEBSITE DATA TYPES
 
 interface PublicData {
   products: Product[];
@@ -37,7 +33,8 @@ interface PublicData {
 // DEFAULT WEBSITE SETTINGS
 
 const defaultSettings: SiteSettings = {
-  brandName: 'AERON PROFESSIONAL',
+  brandName:
+    'AERON PROFESSIONAL',
 
   instagramUrl:
     'https://instagram.com/aeronproffessional',
@@ -96,6 +93,7 @@ const PUBLIC_SETTING_KEYS =
 function isValidHttpsUrl(
   value: string | null | undefined
 ): value is string {
+
   if (!value) {
     return false;
   }
@@ -115,20 +113,23 @@ function isValidHttpsUrl(
   }
 }
 
-// NORMALIZE SUPPORT URL
+// NORMALIZE OPTIONAL SUPPORT URL
 
 function getSafeSupportUrl(
   value: string | undefined
 ): string {
+
   const cleaned =
     value?.trim() ?? '';
 
   return isValidHttpsUrl(cleaned)
+
     ? cleaned
+
     : '';
 }
 
-// LOAD PUBLIC DATABASE DATA
+// LOAD PUBLIC WEBSITE DATA
 
 async function getPublicData():
   Promise<PublicData> {
@@ -144,7 +145,6 @@ async function getPublicData():
     dbBanners,
     dbSettings,
     dbFaqs,
-    dbMarketplaces,
   ] = await Promise.all([
 
     // PUBLIC PRODUCTS
@@ -152,29 +152,26 @@ async function getPublicData():
     prisma.product.findMany({
       where: {
         status: {
-          in: ['ACTIVE', 'SOLD_OUT'],
+          in: [
+            'ACTIVE',
+            'SOLD_OUT',
+          ],
         },
 
         // CATEGORY VISIBILITY PROTECTION
 
         OR: [
           {
-            // ALLOW UNCATEGORIZED PRODUCTS
-
             categories: {
               none: {},
             },
           },
 
           {
-            // REQUIRE AT LEAST ONE
-            // VISIBLE ASSIGNED CATEGORY
-
             categories: {
               some: {
                 category: {
                   isVisible: true,
-
                   isPublished: true,
                 },
               },
@@ -217,17 +214,12 @@ async function getPublicData():
         images: {
           select: {
             url: true,
-
             isPrimary: true,
           },
 
           orderBy: [
-            {
-              displayOrder: 'asc',
-            },
-            {
-              id: 'asc',
-            },
+            { displayOrder: 'asc' },
+            { id: 'asc' },
           ],
         },
 
@@ -236,21 +228,16 @@ async function getPublicData():
         specifications: {
           select: {
             label: true,
-
             value: true,
           },
 
           orderBy: [
-            {
-              displayOrder: 'asc',
-            },
-            {
-              id: 'asc',
-            },
+            { displayOrder: 'asc' },
+            { id: 'asc' },
           ],
         },
 
-        // PRODUCT CATEGORIES
+        // ASSIGNED PRODUCT CATEGORIES
 
         categories: {
           select: {
@@ -258,30 +245,45 @@ async function getPublicData():
           },
         },
 
-        // PRODUCT-SPECIFIC MARKETPLACE LINKS
+        // PRODUCT-SPECIFIC PURCHASE LINKS
+        // NO GLOBAL MARKETPLACE LINKS
 
-        marketplaceLinks: {
+        purchaseLinks: {
+          where: {
+            isActive: true,
+          },
+
           select: {
-            marketplaceId: true,
+            id: true,
+
+            name: true,
+
+            slug: true,
 
             url: true,
 
-            isActive: true,
+            tagline: true,
+
+            badgeText: true,
+
+            displayOrder: true,
           },
+
+          orderBy: [
+            { displayOrder: 'asc' },
+            { createdAt: 'asc' },
+            { id: 'asc' },
+          ],
         },
       },
 
       orderBy: [
-        {
-          displayOrder: 'asc',
-        },
-        {
-          id: 'asc',
-        },
+        { displayOrder: 'asc' },
+        { id: 'asc' },
       ],
     }),
 
-    // PUBLISHED AND VISIBLE CATEGORIES
+    // PUBLIC CATEGORIES
 
     prisma.category.findMany({
       where: {
@@ -307,12 +309,8 @@ async function getPublicData():
       },
 
       orderBy: [
-        {
-          displayOrder: 'asc',
-        },
-        {
-          id: 'asc',
-        },
+        { displayOrder: 'asc' },
+        { id: 'asc' },
       ],
     }),
 
@@ -328,6 +326,7 @@ async function getPublicData():
               {
                 startsAt: null,
               },
+
               {
                 startsAt: {
                   lte: now,
@@ -341,6 +340,7 @@ async function getPublicData():
               {
                 endsAt: null,
               },
+
               {
                 endsAt: {
                   gte: now,
@@ -368,12 +368,8 @@ async function getPublicData():
       },
 
       orderBy: [
-        {
-          displayOrder: 'asc',
-        },
-        {
-          id: 'asc',
-        },
+        { displayOrder: 'asc' },
+        { id: 'asc' },
       ],
     }),
 
@@ -407,47 +403,8 @@ async function getPublicData():
       },
 
       orderBy: [
-        {
-          displayOrder: 'asc',
-        },
-        {
-          id: 'asc',
-        },
-      ],
-    }),
-
-    // ACTIVE MARKETPLACES
-
-    prisma.marketplace.findMany({
-      where: {
-        isActive: true,
-      },
-
-      select: {
-        id: true,
-
-        name: true,
-
-        slug: true,
-
-        url: true,
-
-        tagline: true,
-
-        badgeText: true,
-
-        badgeColor: true,
-
-        buttonText: true,
-      },
-
-      orderBy: [
-        {
-          createdAt: 'asc',
-        },
-        {
-          id: 'asc',
-        },
+        { displayOrder: 'asc' },
+        { id: 'asc' },
       ],
     }),
   ]);
@@ -457,7 +414,6 @@ async function getPublicData():
   const categoryLookup = new Map(
     dbCategories.map((category) => [
       category.id,
-
       category,
     ])
   );
@@ -467,7 +423,7 @@ async function getPublicData():
   const products: Product[] =
     dbProducts.map((product) => {
 
-      // RESOLVE VISIBLE CATEGORIES
+      // RESOLVE VISIBLE PRODUCT CATEGORIES
 
       const assignedCategories =
         product.categories
@@ -491,13 +447,10 @@ async function getPublicData():
               a.id.localeCompare(b.id)
           );
 
-      // REMOVE DUPLICATE CATEGORY IDS
-
       const categoryIds = [
         ...new Set(
           assignedCategories.map(
-            (category) =>
-              category.id
+            (category) => category.id
           )
         ),
       ];
@@ -505,132 +458,70 @@ async function getPublicData():
       const categoryNames = [
         ...new Set(
           assignedCategories.map(
-            (category) =>
-              category.name
+            (category) => category.name
           )
         ),
       ];
 
+      // PRIMARY CATEGORY
+
       const primaryCategory =
         assignedCategories[0];
 
-      // PRIMARY PRODUCT IMAGE
+      // PRIMARY IMAGE
 
       const primaryImage =
         product.images.find(
-          (image) =>
-            image.isPrimary
+          (image) => image.isPrimary
         ) ?? product.images[0];
 
-      // PRODUCT MARKETPLACE LOOKUP
+      // MAP ONLY CURRENT PRODUCT MARKETPLACE LINKS
 
-      const productLinkLookup =
-        new Map(
-          product.marketplaceLinks.map(
-            (link) => [
-              link.marketplaceId,
+      const marketplaceLinks: MarketplaceLink[] =
+        product.purchaseLinks.flatMap<MarketplaceLink>(
+          (link) => {
 
-              link,
-            ]
-          )
-        );
+            const safeUrl =
+              normalizePurchaseUrl(
+                link.url,
+                link.name
+              );
 
-      // RESOLVE SAFE MARKETPLACE LINKS
-
-      const marketplaceLinks:
-        MarketplaceLink[] =
-          dbMarketplaces.flatMap<MarketplaceLink>(
-            (marketplace, index) => {
-
-              // GLOBAL LINK VALIDATION
-
-              const globalUrl =
-                normalizeMarketplaceUrl(
-                  marketplace.url,
-
-                  marketplace
-                );
-
-              // OPTIONAL PRODUCT-SPECIFIC LINK
-
-              const specificLink =
-                PRODUCT_LINKS_ENABLED
-
-                  ? productLinkLookup.get(
-                      marketplace.id
-                    )
-
-                  : undefined;
-
-              // RESPECT EXPLICITLY DISABLED
-              // PRODUCT MARKETPLACE LINKS
-
-              if (
-                specificLink &&
-                !specificLink.isActive
-              ) {
-                return [];
-              }
-
-              const specificUrl =
-                specificLink
-
-                  ? normalizeMarketplaceUrl(
-                      specificLink.url,
-
-                      marketplace
-                    )
-
-                  : null;
-
-              // PRIORITIZE VALID SPECIFIC URL
-              // FALLBACK TO GLOBAL URL
-
-              const finalUrl =
-                specificUrl ??
-                globalUrl;
-
-              // DO NOT DISPLAY INVALID LINKS
-
-              if (!finalUrl) {
-                return [];
-              }
-
-              return [
-                {
-                  marketplaceId:
-                    marketplace.id,
-
-                  marketplaceName:
-                    marketplace.name,
-
-                  marketplaceSlug:
-                    marketplace.slug,
-
-                  url: finalUrl,
-
-                  tagline:
-                    marketplace.tagline ??
-                    undefined,
-
-                  badgeText:
-                    marketplace.badgeText ??
-                    undefined,
-
-                  badgeColor:
-                    marketplace.badgeColor ??
-                    undefined,
-
-                  buttonText:
-                    marketplace.buttonText ??
-                    undefined,
-
-                  displayOrder:
-                    index,
-                },
-              ];
+            if (!safeUrl) {
+              return [];
             }
-          );
+
+            return [
+              {
+                marketplaceId:
+                  link.id,
+
+                marketplaceName:
+                  link.name,
+
+                marketplaceSlug:
+                  link.slug,
+
+                url:
+                  safeUrl,
+
+                tagline:
+                  link.tagline ??
+                  undefined,
+
+                badgeText:
+                  link.badgeText ??
+                  undefined,
+
+                buttonText:
+                  'BUY NOW',
+
+                displayOrder:
+                  link.displayOrder,
+              },
+            ];
+          }
+        );
 
       // PREVENT INVALID DISCOUNT DISPLAY
 
@@ -643,7 +534,7 @@ async function getPublicData():
 
           : undefined;
 
-      // RETURN PUBLIC PRODUCT DATA
+      // PUBLIC PRODUCT DATA
 
       return {
         id:
@@ -683,7 +574,8 @@ async function getPublicData():
           product.displayOrder,
 
         badge:
-          product.badgeText ?? undefined,
+          product.badgeText ??
+          undefined,
 
         image:
           primaryImage?.url ??
@@ -692,8 +584,7 @@ async function getPublicData():
 
         images:
           product.images.map(
-            (image) =>
-              image.url
+            (image) => image.url
           ),
 
         description:
@@ -712,6 +603,9 @@ async function getPublicData():
 
                 : specification.label
           ),
+
+        // NO GLOBAL FALLBACK
+        // EMPTY ARRAY IF NO LINKS ARE ASSIGNED
 
         marketplaceLinks,
 
@@ -740,13 +634,14 @@ async function getPublicData():
         category.imageUrl ?? '',
 
       description:
-        category.description ?? undefined,
+        category.description ??
+        undefined,
 
       displayOrder:
         category.displayOrder,
     }));
 
-  // MAP PUBLIC HOMEPAGE BANNERS
+  // MAP HOMEPAGE BANNERS
 
   const promoSlides: PromoSlide[] =
     dbBanners.map((banner) => ({
@@ -766,13 +661,15 @@ async function getPublicData():
         banner.imageUrl,
 
       buttonLabel:
-        banner.buttonLabel ?? undefined,
+        banner.buttonLabel ??
+        undefined,
 
       buttonTarget:
-        banner.buttonTarget ?? undefined,
+        banner.buttonTarget ??
+        undefined,
     }));
 
-  // MAP DATABASE SETTINGS
+  // CONVERT DATABASE SETTINGS
 
   const settingsMap:
     Record<string, string> =
@@ -877,7 +774,7 @@ async function getPublicData():
   };
 }
 
-// WEBSITE DATABASE ERROR SCREEN
+// DATABASE ERROR SCREEN
 
 function WebsiteUnavailable() {
   return (
@@ -936,6 +833,7 @@ function WebsiteUnavailable() {
 // MAIN PUBLIC WEBSITE
 
 export default async function Home() {
+
   let data: PublicData;
 
   try {

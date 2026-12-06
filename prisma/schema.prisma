@@ -114,6 +114,7 @@ model Product {
   categories           ProductCategory[]
   marketplaceLinks     ProductMarketplaceLink[]
   discountProducts     DiscountProduct[]
+  purchaseLinks    ProductPurchaseLink[]
 
   @@index([status, displayOrder])
   @@index([displayOrder, createdAt(sort: Desc)])
@@ -309,4 +310,26 @@ model AuditLog {
   @@index([adminId, createdAt(sort: Desc)])
   @@index([createdAt(sort: Desc)])
   @@map("audit_logs")
+}
+
+// PRODUCT-SPECIFIC PURCHASE LINKS
+
+model ProductPurchaseLink {
+  id           String   @id @default(cuid())
+  productId    String
+  name         String
+  slug         String
+  url          String
+  badgeText    String?
+  tagline      String?
+  isActive     Boolean  @default(true)
+  displayOrder Int      @default(0)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@unique([productId, slug])
+  @@index([productId, isActive, displayOrder])
+  @@map("product_purchase_links")
 }

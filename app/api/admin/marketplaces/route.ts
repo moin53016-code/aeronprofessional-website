@@ -1,11 +1,13 @@
-import { NextRequest, NextResponse } from 'next/server';
+import {
+  NextRequest,
+  NextResponse,
+} from 'next/server';
+
 import { prisma } from '@/lib/db';
-import { z } from 'zod';
 
 import { PERMISSIONS } from '@/lib/permissions';
 
 import {
-  adminDenied,
   authorizeAdmin,
   recordAdminAction,
   apiError,
@@ -24,72 +26,16 @@ import {
   REQUEST_LIMITS,
 } from '@/lib/request-validation';
 
+import {
+  createMarketplaceSchema,
+  getMarketplaceSlug,
+  normalizePurchaseUrl,
+  marketplaceAdminSelect,
+} from '@/lib/product-marketplace';
+
 export const dynamic = 'force-dynamic';
+
 export const revalidate = 0;
-
-// MARKETPLACE URL VALIDATION
-
-const marketplaceUrlSchema = z
-  .string()
-  .trim()
-  .max(2048)
-  .url('Enter a valid marketplace URL')
-  .refine(
-    (value) => {
-      try {
-        const url = new URL(value);
-
-        return (
-          url.protocol === 'https:' &&
-          Boolean(url.hostname) &&
-          !url.username &&
-          !url.password
-        );
-
-      } catch {
-        return false;
-      }
-    },
-    'Marketplace URL must be a valid HTTPS link.'
-  );
-
-// MARKETPLACE VALIDATION
-
-const marketplaceSchema = z.object({
-
-  name: z
-    .string()
-    .trim()
-    .min(1, 'Marketplace name is required')
-    .max(150),
-
-  slug: z
-    .string()
-    .trim()
-    .toLowerCase()
-    .min(1)
-    .max(150)
-    .regex(
-      /^[a-z0-9]+(?:-[a-z0-9]+)*$/,
-      'Invalid marketplace slug'
-    ),
-
-  badgeText: z
-    .string()
-    .trim()
-    .max(100)
-    .nullable()
-    .optional(),
-
-  tagline: z
-    .string()
-    .trim()
-    .max(500)
-    .nullable()
-    .optional(),
-
-  url: marketplaceUrlSchema,
-});
 
 // DUPLICATE MARKETPLACE RESPONSE
 
@@ -98,41 +44,40 @@ function duplicateMarketplace() {
     NextResponse.json(
       {
         success: false,
-
         error:
-          'A marketplace with this name or slug already exists.',
+          'This marketplace is already added for the selected product. Edit the existing entry instead.',
       },
-      {
-        status: 409,
-      }
+      { status: 409 }
     )
   );
 }
 
-// GET ALL MARKETPLACES
+// GET PRODUCT-SPECIFIC MARKETPLACES
 
-export async function GET(request: NextRequest) {
+export async function GET(
+  request: NextRequest
+) {
   try {
+    const authorization =
+      await authorizeAdmin({
+        request,
+        permission:
+          PERMISSIONS.MARKETPLACE_VIEW,
+      });
 
-    const denied = await adminDenied({
-      request,
-      permission: PERMISSIONS.MARKETPLACE_VIEW,
-    });
-
-    if (denied) {
-      return denied;
+    if (!authorization.ok) {
+      return authorization.response;
     }
 
-    const marketplaces = await prisma.marketplace.findMany({
-      orderBy: [
-        {
-          createdAt: 'asc',
-        },
-        {
-          id: 'asc',
-        },
-      ],
-    });
+    const marketplaces =
+      await prisma.productPurchaseLink.findMany({
+        select: marketplaceAdminSelect,
+
+        orderBy: [
+          { createdAt: 'desc' },
+          { id: 'asc' },
+        ],
+      });
 
     return secureAdminResponse(
       NextResponse.json({
@@ -146,18 +91,20 @@ export async function GET(request: NextRequest) {
   }
 }
 
-// CREATE NEW MARKETPLACE
-// OWNER AND ADMIN ONLY
+// CREATE PRODUCT-SPECIFIC MARKETPLACE
 
-export async function POST(request: NextRequest) {
+export async function POST(
+  request: NextRequest
+) {
   try {
+    // VERIFY ADMIN AUTHENTICATION AND PERMISSION
 
-    // VERIFY ADMIN PERMISSION
-
-    const authorization = await authorizeAdmin({
-      request,
-      permission: PERMISSIONS.MARKETPLACE_MANAGE,
-    });
+    const authorization =
+      await authorizeAdmin({
+        request,
+        permission:
+          PERMISSIONS.MARKETPLACE_MANAGE,
+      });
 
     if (!authorization.ok) {
       return authorization.response;
@@ -165,7 +112,7 @@ export async function POST(request: NextRequest) {
 
     const admin = authorization.user;
 
-    // CENTRALIZED REQUEST BODY PROTECTION
+    // VALIDATE REQUEST BODY
 
     const body = await readJsonBody(
       request,
@@ -176,75 +123,109 @@ export async function POST(request: NextRequest) {
       return body.response;
     }
 
-    // VALIDATE MARKETPLACE INPUT
-
-    const parsed = marketplaceSchema.safeParse(
-      body.data
-    );
+    const parsed =
+      createMarketplaceSchema.safeParse(
+        body.data
+      );
 
     if (!parsed.success) {
       return badInput(
-        'Invalid marketplace information.',
-        z.flattenError(parsed.error)
+        'Select a valid product and enter a marketplace name and link.'
       );
     }
 
-    const {
-      name,
-      slug,
-      badgeText,
-      tagline,
-      url,
-    } = parsed.data;
+    const data = parsed.data;
 
-    // ATOMIC MARKETPLACE CREATION AND AUDIT LOGGING
+    // VALIDATE MARKETPLACE URL
 
-    const marketplace = await prisma.$transaction(
+    const safeUrl = normalizePurchaseUrl(
+      data.url,
+      data.name
+    );
+
+    if (!safeUrl) {
+      return badInput(
+        'Please enter a valid official HTTPS marketplace link.'
+      );
+    }
+
+    const slug =
+      getMarketplaceSlug(data.name);
+
+    // CREATE PRODUCT LINK AND AUDIT LOG
+    // IN A SINGLE DATABASE TRANSACTION
+
+    const result = await prisma.$transaction(
       async (tx) => {
 
-        // CHECK FOR DUPLICATE MARKETPLACE
+        // VERIFY SELECTED PRODUCT EXISTS
 
-        const existingMarketplace =
-          await tx.marketplace.findFirst({
+        const product =
+          await tx.product.findUnique({
             where: {
-              OR: [
-                {
-                  slug,
-                },
-                {
-                  name: {
-                    equals: name,
-                    mode: 'insensitive',
-                  },
-                },
-              ],
+              id: data.productId,
+            },
+
+            select: {
+              id: true,
             },
           });
 
-        if (existingMarketplace) {
-          return null;
+        if (!product) {
+          return {
+            kind: 'invalid-product',
+          } as const;
         }
 
-        // CREATE MARKETPLACE
+        // CHECK DUPLICATE PRODUCT-MARKETPLACE
 
-        const createdMarketplace =
-          await tx.marketplace.create({
+        const existing =
+          await tx.productPurchaseLink.findUnique({
+            where: {
+              productId_slug: {
+                productId: product.id,
+                slug,
+              },
+            },
+
+            select: {
+              id: true,
+            },
+          });
+
+        if (existing) {
+          return {
+            kind: 'duplicate',
+          } as const;
+        }
+
+        // SAVE LINK ONLY FOR SELECTED PRODUCT
+
+        const marketplace =
+          await tx.productPurchaseLink.create({
             data: {
-              name,
+              productId: product.id,
+
+              name: data.name,
 
               slug,
 
-              badgeText: badgeText || null,
+              url: safeUrl,
 
-              tagline: tagline || null,
+              badgeText:
+                data.badgeText || null,
 
-              url,
+              tagline:
+                data.tagline || null,
 
               isActive: true,
             },
+
+            select: marketplaceAdminSelect,
           });
 
-        // RECORD VERIFIED ADMIN ACTIVITY
+        // RECORD ADMIN ACTIVITY
+        // WITHOUT LOGGING URL
 
         await recordAdminAction(
           admin,
@@ -256,20 +237,29 @@ export async function POST(request: NextRequest) {
               AUDIT_ENTITIES.MARKETPLACE,
 
             entityId:
-              createdMarketplace.id,
+              marketplace.id,
           },
           tx
         );
 
-        return createdMarketplace;
+        return {
+          kind: 'created',
+          marketplace,
+        } as const;
       }
     );
 
-    if (!marketplace) {
+    if (result.kind === 'invalid-product') {
+      return badInput(
+        'Selected product does not exist. Refresh the page and select a valid product.'
+      );
+    }
+
+    if (result.kind === 'duplicate') {
       return duplicateMarketplace();
     }
 
-    // REFRESH STOREFRONT AND ADMIN PANEL
+    // REFRESH WEBSITE AND ADMIN PANEL
 
     refreshAdmin('/admin/marketplaces');
 
@@ -278,21 +268,16 @@ export async function POST(request: NextRequest) {
         {
           success: true,
 
-          marketplace,
+          marketplace: result.marketplace,
 
           message:
-            'Marketplace created successfully.',
+            'Marketplace added successfully for the selected product.',
         },
-        {
-          status: 201,
-        }
+        { status: 201 }
       )
     );
 
   } catch (error) {
-
-    // HANDLE DATABASE UNIQUE CONSTRAINT VIOLATION
-
     if (
       typeof error === 'object' &&
       error !== null &&
