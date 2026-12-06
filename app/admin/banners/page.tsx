@@ -45,18 +45,13 @@ export default async function BannersPage() {
   const banners =
     await prisma.homepageBanner.findMany({
       orderBy: [
-        {
-          displayOrder: 'asc',
-        },
-
-        {
-          createdAt: 'desc',
-        },
-
-        {
-          id: 'asc',
-        },
-      ],
+  {
+    displayOrder: 'asc',
+  },
+  {
+    id: 'asc',
+  },
+],
     });
 
   // ========================================

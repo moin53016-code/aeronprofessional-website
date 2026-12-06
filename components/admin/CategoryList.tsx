@@ -538,9 +538,20 @@ export default function CategoryList({
               CATEGORY IMAGE
             </h3>
 
-            <p className="text-xs text-gray-500">
-              Recommended: 900 × 1125 px (4:5 portrait ratio).
-            </p>
+            <div className="rounded-md border border-gray-200 bg-gray-50 p-3">
+
+  <p className="text-xs font-semibold text-gray-800">
+    Recommended: 900 × 1125 px (4:5)
+  </p>
+
+  <p className="mt-1 text-xs leading-relaxed text-gray-500">
+    Width: 900 px — Height: 1125 px.
+    Use a portrait image with the main subject
+    centered. This ratio matches the homepage
+    category cards and minimizes image cropping.
+  </p>
+
+</div>
 
             <ProductImageInput
               key={editingId ?? 'new-category'}

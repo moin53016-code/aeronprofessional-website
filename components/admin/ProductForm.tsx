@@ -982,21 +982,40 @@ export default function ProductForm({
 
             {/* PRODUCT IMAGE */}
 
-            <section className={sectionClass}>
-              <h2 className="mb-4 font-semibold">
-                Product Image
-              </h2>
+<section className={sectionClass}>
+  <h2 className="mb-4 font-semibold">
+    Product Image
+  </h2>
 
-              <ProductImageInput
-                value={imageUrl}
-                onChange={setImageUrl}
-              />
+  {/* RECOMMENDED IMAGE DIMENSIONS */}
 
-              <p className="mt-4 text-xs leading-relaxed text-gray-500">
-                Upload an image or enter a direct image URL.
-                Additional existing gallery images are preserved.
-              </p>
-            </section>
+  <div className="mb-4 rounded-md border border-gray-200 bg-gray-50 p-3">
+
+    <p className="text-xs font-semibold text-gray-800">
+      Recommended: 1200 × 1200 px (1:1)
+    </p>
+
+    <p className="mt-1 text-xs leading-relaxed text-gray-500">
+      Width: 1200 px — Height: 1200 px.
+      Use a high-quality square product image
+      with a clean background and sufficient
+      space around the product.
+      The full image will remain visible
+      without cropping or stretching.
+    </p>
+
+  </div>
+
+  <ProductImageInput
+    value={imageUrl}
+    onChange={setImageUrl}
+  />
+
+  <p className="mt-4 text-xs leading-relaxed text-gray-500">
+    Upload an image or enter a direct image URL.
+    Additional existing gallery images are preserved.
+  </p>
+</section>
 
             {/* SPECIFICATIONS */}
 

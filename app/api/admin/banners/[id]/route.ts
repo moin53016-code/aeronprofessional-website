@@ -1,9 +1,13 @@
-import { NextRequest, NextResponse } from 'next/server';
-import { prisma } from '@/lib/db';
+import {
+  NextRequest,
+  NextResponse,
+} from 'next/server';
+
 import { z } from 'zod';
 
+import { prisma } from '@/lib/db';
+
 import { PERMISSIONS } from '@/lib/permissions';
-import { normalizeImageUrl } from '@/lib/image-url';
 
 import {
   adminDenied,
@@ -25,148 +29,21 @@ import {
   REQUEST_LIMITS,
 } from '@/lib/request-validation';
 
+import {
+  bannerIdSchema,
+  updateBannerSchema,
+  patchBannerSchema,
+} from '@/lib/banner-validation';
+
 export const dynamic = 'force-dynamic';
+
 export const revalidate = 0;
 
 type Context = {
-  params: Promise<{ id: string }>;
+  params: Promise<{
+    id: string;
+  }>;
 };
-
-// BANNER ID VALIDATION
-
-const idSchema = z
-  .string()
-  .min(1)
-  .max(128)
-  .regex(/^[a-zA-Z0-9_-]+$/);
-
-// DISPLAY ORDER VALIDATION
-
-const displayOrderSchema = z
-  .number()
-  .int()
-  .min(-2147483648)
-  .max(2147483647);
-
-// SMART IMAGE URL VALIDATION
-
-const imageUrlSchema = z
-  .string()
-  .trim()
-  .min(1, 'Banner image is required.')
-  .max(2048)
-  .transform((value, ctx) => {
-    const normalized = normalizeImageUrl(value);
-
-    if (!normalized || normalized.length > 2048) {
-      ctx.addIssue({
-        code: 'custom',
-        message:
-          'Upload an image or enter a valid HTTPS image URL.',
-      });
-
-      return z.NEVER;
-    }
-
-    // REJECT IMGBB SHARING PAGES
-
-    if (normalized.startsWith('https://')) {
-      const url = new URL(normalized);
-
-      if (
-        url.hostname === 'ibb.co' ||
-        url.hostname === 'www.ibb.co' ||
-        url.hostname === 'imgbb.com' ||
-        url.hostname === 'www.imgbb.com'
-      ) {
-        ctx.addIssue({
-          code: 'custom',
-          message:
-            'Please use the direct image address starting with https://i.ibb.co/ instead of the ImgBB sharing page.',
-        });
-
-        return z.NEVER;
-      }
-    }
-
-    return normalized;
-  });
-
-// DATE VALIDATION
-
-const dateSchema = z
-  .string()
-  .max(64)
-  .datetime({ offset: true })
-  .refine(
-    (value) => Number.isFinite(Date.parse(value)),
-    'Invalid banner date.'
-  );
-
-// BANNER UPDATE VALIDATION
-
-const updateBannerSchema = z.object({
-  eyebrow: z
-    .string()
-    .trim()
-    .min(1)
-    .max(200)
-    .optional(),
-
-  title: z
-    .string()
-    .trim()
-    .min(1)
-    .max(500)
-    .optional(),
-
-  description: z
-    .string()
-    .trim()
-    .min(1)
-    .max(5000)
-    .optional(),
-
-  // SINGLE RESPONSIVE BANNER IMAGE
-
-  imageUrl: imageUrlSchema.optional(),
-
-  buttonLabel: z
-    .string()
-    .trim()
-    .max(100)
-    .nullable()
-    .optional(),
-
-  buttonTarget: z
-    .string()
-    .trim()
-    .max(200)
-    .nullable()
-    .optional(),
-
-  displayOrder:
-    displayOrderSchema.optional(),
-
-  isActive:
-    z.boolean().optional(),
-
-  startsAt:
-    dateSchema.nullable().optional(),
-
-  endsAt:
-    dateSchema.nullable().optional(),
-});
-
-// BANNER STATUS VALIDATION
-
-const patchBannerSchema = z.object({
-  isActive:
-    z.boolean().optional(),
-
-  displayOrder:
-    displayOrderSchema.optional(),
-});
 
 // BANNER NOT FOUND RESPONSE
 
@@ -177,6 +54,7 @@ function bannerNotFound() {
         success: false,
         error: 'Banner not found.',
       },
+
       {
         status: 404,
       }
@@ -184,7 +62,9 @@ function bannerNotFound() {
   );
 }
 
+// ==========================================
 // GET INDIVIDUAL BANNER
+// ==========================================
 
 export async function GET(
   request: NextRequest,
@@ -193,7 +73,9 @@ export async function GET(
   try {
     const denied = await adminDenied({
       request,
-      permission: PERMISSIONS.BANNER_VIEW,
+
+      permission:
+        PERMISSIONS.BANNER_VIEW,
     });
 
     if (denied) {
@@ -202,8 +84,12 @@ export async function GET(
 
     const { id } = await params;
 
-    if (!idSchema.safeParse(id).success) {
-      return badInput('Invalid banner identifier.');
+    if (
+      !bannerIdSchema.safeParse(id).success
+    ) {
+      return badInput(
+        'Invalid banner identifier.'
+      );
     }
 
     const banner =
@@ -227,32 +113,42 @@ export async function GET(
   }
 }
 
-// UPDATE HOMEPAGE BANNER
+// ==========================================
+// EDIT EXISTING BANNER
+// ==========================================
 
 export async function PUT(
   request: NextRequest,
   { params }: Context
 ) {
   try {
-    // VERIFY ADMIN PERMISSION
+    // VERIFY PERMISSIONS
 
-    const authorization = await authorizeAdmin({
-      request,
-      permission: PERMISSIONS.BANNER_MANAGE,
-    });
+    const authorization =
+      await authorizeAdmin({
+        request,
+
+        permission:
+          PERMISSIONS.BANNER_MANAGE,
+      });
 
     if (!authorization.ok) {
       return authorization.response;
     }
 
     const admin = authorization.user;
+
     const { id } = await params;
 
-    if (!idSchema.safeParse(id).success) {
-      return badInput('Invalid banner identifier.');
+    if (
+      !bannerIdSchema.safeParse(id).success
+    ) {
+      return badInput(
+        'Invalid banner identifier.'
+      );
     }
 
-    // SECURE REQUEST BODY VALIDATION
+    // VALIDATE REQUEST BODY
 
     const body = await readJsonBody(
       request,
@@ -263,171 +159,181 @@ export async function PUT(
       return body.response;
     }
 
-    const parsed = updateBannerSchema.safeParse(
-      body.data
-    );
+    const parsed =
+      updateBannerSchema.safeParse(
+        body.data
+      );
 
     if (!parsed.success) {
-      const details = z.flattenError(parsed.error);
+      const details =
+        z.flattenError(parsed.error);
 
-      const fieldErrors = Object.values(
-        details.fieldErrors
-      ).flat();
+      const fieldErrors =
+        Object.values(
+          details.fieldErrors
+        ).flat();
 
       return badInput(
-        fieldErrors[0] || 'Invalid banner data.',
+        fieldErrors[0] ||
+          'Invalid banner data.',
+
         details
       );
     }
 
-    // REJECT EMPTY UPDATES
-
-    if (Object.keys(parsed.data).length === 0) {
-      return badInput('No banner changes provided.');
+    if (
+      Object.keys(parsed.data).length === 0
+    ) {
+      return badInput(
+        'No banner changes provided.'
+      );
     }
 
     const {
       startsAt,
       endsAt,
       buttonLabel,
-      buttonTarget,
       ...data
     } = parsed.data;
 
-    // ATOMIC UPDATE AND AUDIT LOGGING
+    // UPDATE BANNER ATOMICALLY
 
-    const result = await prisma.$transaction(
-      async (tx) => {
+    const result =
+      await prisma.$transaction(
+        async (tx) => {
+          const existingBanner =
+            await tx.homepageBanner.findUnique({
+              where: { id },
+            });
 
-        const existingBanner =
-          await tx.homepageBanner.findUnique({
-            where: { id },
-          });
+          if (!existingBanner) {
+            return {
+              outcome: 'NOT_FOUND' as const,
+            };
+          }
 
-        if (!existingBanner) {
-          return {
-            outcome: 'NOT_FOUND' as const,
-          };
-        }
+          // PRESERVE EXISTING SCHEDULE
+          // WHEN ADMIN DOES NOT CHANGE IT
 
-        // PRESERVE EXISTING BANNER SCHEDULE
+          const startDate =
+            startsAt === undefined
+              ? existingBanner.startsAt
+              : startsAt
+                ? new Date(startsAt)
+                : null;
 
-        const startDate =
-          startsAt === undefined
-            ? existingBanner.startsAt
-            : startsAt
-              ? new Date(startsAt)
-              : null;
+          const endDate =
+            endsAt === undefined
+              ? existingBanner.endsAt
+              : endsAt
+                ? new Date(endsAt)
+                : null;
 
-        const endDate =
-          endsAt === undefined
-            ? existingBanner.endsAt
-            : endsAt
-              ? new Date(endsAt)
-              : null;
+          if (
+            startDate &&
+            endDate &&
+            endDate < startDate
+          ) {
+            return {
+              outcome:
+                'INVALID_SCHEDULE' as const,
+            };
+          }
 
-        // VALIDATE BANNER DATE RANGE
+          // UPDATE ONLY SUPPORTED FIELDS
 
-        if (
-          startDate &&
-          endDate &&
-          endDate < startDate
-        ) {
-          return {
-            outcome: 'INVALID_SCHEDULE' as const,
-          };
-        }
+          const banner =
+            await tx.homepageBanner.update({
+              where: { id },
 
-        // UPDATE BANNER
+              data: {
+                ...data,
 
-        const banner =
-          await tx.homepageBanner.update({
-            where: { id },
+                // DESTINATION IS ALWAYS SHOP ALL
 
-            data: {
-              ...data,
+                buttonTarget: 'Shop All',
 
-              // PRESERVE UNUSED LEGACY MOBILE IMAGE FIELD
+                ...(buttonLabel !== undefined
+                  ? {
+                      buttonLabel:
+                        buttonLabel ||
+                        'SHOP NOW',
+                    }
+                  : {}),
 
-              ...(buttonLabel !== undefined
-                ? {
-                    buttonLabel:
-                      buttonLabel || 'SHOP NOW',
-                  }
-                : {}),
+                ...(startsAt !== undefined
+                  ? {
+                      startsAt: startDate,
+                    }
+                  : {}),
 
-              ...(buttonTarget !== undefined
-                ? {
-                    buttonTarget:
-                      buttonTarget || 'Shop All',
-                  }
-                : {}),
+                ...(endsAt !== undefined
+                  ? {
+                      endsAt: endDate,
+                    }
+                  : {}),
+              },
+            });
 
-              ...(startsAt !== undefined
-                ? {
-                    startsAt: startDate,
-                  }
-                : {}),
+          // RECORD UPDATE AUDIT
 
-              ...(endsAt !== undefined
-                ? {
-                    endsAt: endDate,
-                  }
-                : {}),
-            },
-          });
-
-        // RECORD BANNER UPDATE
-
-        await recordAdminAction(
-          admin,
-          {
-            action: AUDIT_ACTIONS.BANNER_UPDATED,
-
-            entityType: AUDIT_ENTITIES.BANNER,
-
-            entityId: id,
-          },
-          tx
-        );
-
-        // RECORD ACTIVATION OR DEACTIVATION
-
-        if (
-          existingBanner.isActive !== banner.isActive
-        ) {
           await recordAdminAction(
             admin,
+
             {
               action:
-                AUDIT_ACTIONS.BANNER_STATUS_CHANGED,
+                AUDIT_ACTIONS.BANNER_UPDATED,
 
-              entityType: AUDIT_ENTITIES.BANNER,
+              entityType:
+                AUDIT_ENTITIES.BANNER,
 
               entityId: id,
             },
+
             tx
           );
-        }
 
-        return {
-          outcome: 'UPDATED' as const,
-          banner,
-        };
-      }
-    );
+          // RECORD STATUS CHANGE
+
+          if (
+            existingBanner.isActive !==
+            banner.isActive
+          ) {
+            await recordAdminAction(
+              admin,
+
+              {
+                action:
+                  AUDIT_ACTIONS.BANNER_STATUS_CHANGED,
+
+                entityType:
+                  AUDIT_ENTITIES.BANNER,
+
+                entityId: id,
+              },
+
+              tx
+            );
+          }
+
+          return {
+            outcome: 'UPDATED' as const,
+            banner,
+          };
+        }
+      );
 
     if (result.outcome === 'NOT_FOUND') {
       return bannerNotFound();
     }
 
-    if (result.outcome === 'INVALID_SCHEDULE') {
+    if (
+      result.outcome === 'INVALID_SCHEDULE'
+    ) {
       return badInput(
         'Banner end date cannot be before its start date.'
       );
     }
-
-    // REFRESH WEBSITE AND ADMIN PANEL
 
     refreshAdmin('/admin/banners');
 
@@ -437,7 +343,8 @@ export async function PUT(
 
         banner: result.banner,
 
-        message: 'Banner updated successfully.',
+        message:
+          'Banner updated successfully.',
       })
     );
 
@@ -446,30 +353,38 @@ export async function PUT(
   }
 }
 
-// UPDATE BANNER STATUS OR DISPLAY ORDER
+// ==========================================
+// ACTIVATE / DEACTIVATE / REORDER BANNER
+// ==========================================
 
 export async function PATCH(
   request: NextRequest,
   { params }: Context
 ) {
   try {
-    const authorization = await authorizeAdmin({
-      request,
-      permission: PERMISSIONS.BANNER_MANAGE,
-    });
+    const authorization =
+      await authorizeAdmin({
+        request,
+
+        permission:
+          PERMISSIONS.BANNER_MANAGE,
+      });
 
     if (!authorization.ok) {
       return authorization.response;
     }
 
     const admin = authorization.user;
+
     const { id } = await params;
 
-    if (!idSchema.safeParse(id).success) {
-      return badInput('Invalid banner identifier.');
+    if (
+      !bannerIdSchema.safeParse(id).success
+    ) {
+      return badInput(
+        'Invalid banner identifier.'
+      );
     }
-
-    // MAXIMUM STATUS REQUEST SIZE: 4 KB
 
     const body = await readJsonBody(
       request,
@@ -480,90 +395,96 @@ export async function PATCH(
       return body.response;
     }
 
-    const parsed = patchBannerSchema.safeParse(
-      body.data
-    );
+    const parsed =
+      patchBannerSchema.safeParse(
+        body.data
+      );
 
     if (!parsed.success) {
       return badInput(
         'Invalid banner status or display order.',
+
         z.flattenError(parsed.error)
       );
     }
 
-    if (Object.keys(parsed.data).length === 0) {
+    if (
+      Object.keys(parsed.data).length === 0
+    ) {
       return badInput(
         'Provide banner status or display order.'
       );
     }
 
-    // ATOMIC STATUS UPDATE
+    const banner =
+      await prisma.$transaction(
+        async (tx) => {
+          const existing =
+            await tx.homepageBanner.findUnique({
+              where: { id },
 
-    const banner = await prisma.$transaction(
-      async (tx) => {
+              select: {
+                isActive: true,
+                displayOrder: true,
+              },
+            });
 
-        const existing =
-          await tx.homepageBanner.findUnique({
-            where: { id },
+          if (!existing) {
+            return null;
+          }
 
-            select: {
-              isActive: true,
-              displayOrder: true,
-            },
-          });
+          const updatedBanner =
+            await tx.homepageBanner.update({
+              where: { id },
 
-        if (!existing) {
-          return null;
+              data: parsed.data,
+            });
+
+          if (
+            existing.isActive !==
+            updatedBanner.isActive
+          ) {
+            await recordAdminAction(
+              admin,
+
+              {
+                action:
+                  AUDIT_ACTIONS.BANNER_STATUS_CHANGED,
+
+                entityType:
+                  AUDIT_ENTITIES.BANNER,
+
+                entityId: id,
+              },
+
+              tx
+            );
+          }
+
+          if (
+            existing.displayOrder !==
+            updatedBanner.displayOrder
+          ) {
+            await recordAdminAction(
+              admin,
+
+              {
+                action:
+                  AUDIT_ACTIONS.BANNER_UPDATED,
+
+                entityType:
+                  AUDIT_ENTITIES.BANNER,
+
+                entityId: id,
+              },
+
+              tx
+            );
+          }
+
+          return updatedBanner;
         }
-
-        const updatedBanner =
-          await tx.homepageBanner.update({
-            where: { id },
-
-            data: parsed.data,
-          });
-
-        // RECORD STATUS CHANGE
-
-        if (
-          existing.isActive !== updatedBanner.isActive
-        ) {
-          await recordAdminAction(
-            admin,
-            {
-              action:
-                AUDIT_ACTIONS.BANNER_STATUS_CHANGED,
-
-              entityType: AUDIT_ENTITIES.BANNER,
-
-              entityId: id,
-            },
-            tx
-          );
-        }
-
-        // RECORD DISPLAY ORDER CHANGE
-
-        if (
-          existing.displayOrder !==
-          updatedBanner.displayOrder
-        ) {
-          await recordAdminAction(
-            admin,
-            {
-              action: AUDIT_ACTIONS.BANNER_UPDATED,
-
-              entityType: AUDIT_ENTITIES.BANNER,
-
-              entityId: id,
-            },
-            tx
-          );
-        }
-
-        return updatedBanner;
-      }
-    );
+      );
 
     if (!banner) {
       return bannerNotFound();
@@ -577,7 +498,8 @@ export async function PATCH(
 
         banner,
 
-        message: 'Banner status updated successfully.',
+        message:
+          'Banner status updated successfully.',
       })
     );
 
@@ -586,49 +508,62 @@ export async function PATCH(
   }
 }
 
-// PERMANENTLY DELETE BANNER
+// ==========================================
+// DELETE BANNER
+// ==========================================
 
 export async function DELETE(
   request: NextRequest,
   { params }: Context
 ) {
   try {
-    const authorization = await authorizeAdmin({
-      request,
-      permission: PERMISSIONS.BANNER_MANAGE,
-    });
+    const authorization =
+      await authorizeAdmin({
+        request,
+
+        permission:
+          PERMISSIONS.BANNER_MANAGE,
+      });
 
     if (!authorization.ok) {
       return authorization.response;
     }
 
     const admin = authorization.user;
+
     const { id } = await params;
 
-    if (!idSchema.safeParse(id).success) {
-      return badInput('Invalid banner identifier.');
+    if (
+      !bannerIdSchema.safeParse(id).success
+    ) {
+      return badInput(
+        'Invalid banner identifier.'
+      );
     }
 
-    // ATOMIC DELETION AND AUDIT LOGGING
+    await prisma.$transaction(
+      async (tx) => {
+        await tx.homepageBanner.delete({
+          where: { id },
+        });
 
-    await prisma.$transaction(async (tx) => {
+        await recordAdminAction(
+          admin,
 
-      await tx.homepageBanner.delete({
-        where: { id },
-      });
+          {
+            action:
+              AUDIT_ACTIONS.BANNER_DELETED,
 
-      await recordAdminAction(
-        admin,
-        {
-          action: AUDIT_ACTIONS.BANNER_DELETED,
+            entityType:
+              AUDIT_ENTITIES.BANNER,
 
-          entityType: AUDIT_ENTITIES.BANNER,
+            entityId: id,
+          },
 
-          entityId: id,
-        },
-        tx
-      );
-    });
+          tx
+        );
+      }
+    );
 
     refreshAdmin('/admin/banners');
 
@@ -638,7 +573,8 @@ export async function DELETE(
 
         deleted: true,
 
-        message: 'Banner deleted successfully.',
+        message:
+          'Banner deleted successfully.',
       })
     );
 

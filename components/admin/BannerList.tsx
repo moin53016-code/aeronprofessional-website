@@ -1,6 +1,12 @@
 'use client';
 
-import { useState, type FormEvent } from 'react';
+import {
+  useRef,
+  useState,
+  useTransition,
+  type FormEvent,
+} from 'react';
+
 import { useRouter } from 'next/navigation';
 
 import {
@@ -12,50 +18,57 @@ import {
   EyeOff,
   ImageIcon,
   Loader2,
+  ArrowRight,
 } from 'lucide-react';
 
-import ProductImageInput from '@/components/admin/ProductImageInput';
-import { normalizeImageUrl } from '@/lib/image-url';
+import ProductImageInput from
+  '@/components/admin/ProductImageInput';
 
+import {
+  normalizeImageUrl,
+} from '@/lib/image-url';
+
+// ==========================================
 // BANNER TYPES
+// ==========================================
 
 interface Banner {
   id: string;
-  eyebrow: string;
   title: string;
   description: string;
   imageUrl: string;
   buttonLabel: string | null;
-  buttonTarget: string | null;
   displayOrder: number;
   isActive: boolean;
 }
 
 interface BannerForm {
-  eyebrow: string;
   title: string;
   description: string;
   imageUrl: string;
   buttonLabel: string;
-  buttonTarget: string;
   displayOrder: number;
   isActive: boolean;
 }
 
-// DEFAULT BANNER FORM
-
 const DEFAULT_FORM: BannerForm = {
-  eyebrow: '',
   title: '',
   description: '',
   imageUrl: '',
   buttonLabel: 'SHOP NOW',
-  buttonTarget: 'Shop All',
   displayOrder: 0,
   isActive: true,
 };
 
+const fieldClass =
+  'w-full min-w-0 rounded-md border border-gray-300 px-3 py-3 text-sm outline-none focus:border-black';
+
+const labelClass =
+  'mb-2 block text-xs font-bold tracking-wider text-gray-600';
+
+// ==========================================
 // BANNER IMAGE PREVIEW
+// ==========================================
 
 function BannerPreview({
   imageUrl,
@@ -85,6 +98,7 @@ function BannerPreview({
       src={source}
       alt={title}
       loading="lazy"
+      decoding="async"
       draggable={false}
       onError={() => setFailed(true)}
       className="block h-full w-full object-contain object-center"
@@ -92,7 +106,9 @@ function BannerPreview({
   );
 }
 
-// MAIN BANNER MANAGEMENT
+// ==========================================
+// MAIN BANNER MANAGEMENT COMPONENT
+// ==========================================
 
 export default function BannerList({
   initialBanners,
@@ -101,27 +117,37 @@ export default function BannerList({
 }) {
   const router = useRouter();
 
-  const [showForm, setShowForm] = useState(false);
+  const requestLock = useRef(false);
+
+  const [
+    isRefreshing,
+    startTransition,
+  ] = useTransition();
+
+  const [showForm, setShowForm] =
+    useState(false);
 
   const [editingId, setEditingId] =
     useState<string | null>(null);
 
   const [form, setForm] =
-    useState<BannerForm>({ ...DEFAULT_FORM });
+    useState<BannerForm>({
+      ...DEFAULT_FORM,
+    });
 
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] =
+    useState(false);
 
-  const [error, setError] = useState('');
+  const [error, setError] =
+    useState('');
 
-  const fieldClass =
-    'w-full min-w-0 rounded-md border border-gray-300 px-3 py-3 text-sm outline-none focus:border-black';
-
-  const labelClass =
-    'mb-2 block text-xs font-bold tracking-wider text-gray-600';
+  const busy = loading || isRefreshing;
 
   // UPDATE FORM FIELD
 
-  function updateForm<K extends keyof BannerForm>(
+  function updateForm<
+    K extends keyof BannerForm
+  >(
     key: K,
     value: BannerForm[K]
   ) {
@@ -135,35 +161,40 @@ export default function BannerList({
 
   // RESET FORM
 
-  const closeForm = () => {
+  function closeForm() {
     setShowForm(false);
     setEditingId(null);
     setForm({ ...DEFAULT_FORM });
     setError('');
-  };
+  }
 
-  // ADD NEW BANNER
+  // OPEN NEW BANNER FORM
 
-  const openAddForm = () => {
+  function openAddForm() {
     setEditingId(null);
     setForm({ ...DEFAULT_FORM });
     setError('');
     setShowForm(true);
-  };
+  }
 
-  // EDIT EXISTING BANNER
+  // OPEN EXISTING BANNER FORM
 
-  const openEditForm = (banner: Banner) => {
+  function openEditForm(banner: Banner) {
     setEditingId(banner.id);
 
     setForm({
-      eyebrow: banner.eyebrow,
       title: banner.title,
+
       description: banner.description,
+
       imageUrl: banner.imageUrl,
-      buttonLabel: banner.buttonLabel ?? 'SHOP NOW',
-      buttonTarget: banner.buttonTarget ?? 'Shop All',
+
+      buttonLabel:
+        banner.buttonLabel?.trim() ||
+        'SHOP NOW',
+
       displayOrder: banner.displayOrder,
+
       isActive: banner.isActive,
     });
 
@@ -174,158 +205,206 @@ export default function BannerList({
       top: 0,
       behavior: 'smooth',
     });
-  };
+  }
 
-  // SAVE OR UPDATE BANNER
+  // SECURE ADMIN REQUEST
 
-  const handleSave = async (
-    event: FormEvent<HTMLFormElement>
-  ) => {
-    event.preventDefault();
+  async function request(
+    endpoint: string,
+    method: string,
+    body?: object
+  ) {
+    const response = await fetch(
+      endpoint,
+      {
+        method,
 
-    if (loading) return;
+        credentials: 'same-origin',
 
-    setError('');
+        cache: 'no-store',
 
-    if (
-      !form.eyebrow.trim() ||
-      !form.title.trim() ||
-      !form.description.trim()
-    ) {
-      setError(
-        'Please complete all required banner fields.'
+        ...(body
+          ? {
+              headers: {
+                'Content-Type':
+                  'application/json',
+              },
+
+              body: JSON.stringify(body),
+            }
+          : {}),
+      }
+    );
+
+    const result = await response
+      .json()
+      .catch(() => null);
+
+    if (response.status === 401) {
+      throw new Error(
+        'Your session has expired. Please log in again.'
       );
+    }
+
+    if (response.status === 403) {
+      throw new Error(
+        'You do not have permission to perform this action.'
+      );
+    }
+
+    if (!response.ok || !result?.success) {
+      throw new Error(
+        typeof result?.error === 'string'
+          ? result.error
+          : 'Unable to complete banner operation.'
+      );
+    }
+  }
+
+  // COMMON REQUEST MANAGEMENT
+
+  async function runAction(
+    action: () => Promise<void>
+  ) {
+    if (requestLock.current || busy) {
       return;
     }
 
-    const imageUrl = normalizeImageUrl(form.imageUrl);
+    requestLock.current = true;
+
+    setLoading(true);
+    setError('');
+
+    try {
+      await action();
+
+      startTransition(() => {
+        router.refresh();
+      });
+
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'Unable to complete banner operation.'
+      );
+
+    } finally {
+      requestLock.current = false;
+
+      setLoading(false);
+    }
+  }
+
+  // ========================================
+  // SAVE OR UPDATE BANNER
+  // ========================================
+
+  async function handleSave(
+    event: FormEvent<HTMLFormElement>
+  ) {
+    event.preventDefault();
+
+    if (busy || requestLock.current) {
+      return;
+    }
+
+    const title = form.title.trim();
+
+    const description =
+      form.description.trim();
+
+    if (!title || !description) {
+      setError(
+        'Please enter the banner title and description.'
+      );
+
+      return;
+    }
+
+    const imageUrl =
+      normalizeImageUrl(form.imageUrl);
 
     if (!imageUrl) {
       setError(
         'Please upload an image or enter a valid HTTPS image URL.'
       );
+
       return;
     }
 
-    setLoading(true);
+    if (
+      !Number.isInteger(form.displayOrder) ||
+      form.displayOrder < -2147483648 ||
+      form.displayOrder > 2147483647
+    ) {
+      setError('Invalid display order.');
+      return;
+    }
 
-    try {
+    await runAction(async () => {
       const endpoint = editingId
         ? `/api/admin/banners/${editingId}`
         : '/api/admin/banners';
 
-      const response = await fetch(endpoint, {
-        method: editingId ? 'PUT' : 'POST',
+      await request(
+        endpoint,
 
-        headers: {
-          'Content-Type': 'application/json',
-        },
+        editingId ? 'PUT' : 'POST',
 
-        body: JSON.stringify({
-          eyebrow: form.eyebrow.trim(),
+        {
+          title,
 
-          title: form.title.trim(),
-
-          description: form.description.trim(),
+          description,
 
           imageUrl,
 
           buttonLabel:
-            form.buttonLabel.trim() || 'SHOP NOW',
-
-          buttonTarget:
-            form.buttonTarget.trim() || 'Shop All',
+            form.buttonLabel.trim() ||
+            'SHOP NOW',
 
           displayOrder: form.displayOrder,
 
           isActive: form.isActive,
-        }),
-      });
-
-      const data = await response
-        .json()
-        .catch(() => ({}));
-
-      if (!response.ok) {
-        throw new Error(
-          data.error || 'Failed to save banner.'
-        );
-      }
-
-      closeForm();
-      router.refresh();
-
-    } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : 'Unable to save banner.'
-      );
-
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  // ACTIVATE OR DEACTIVATE BANNER
-
-  const handleToggleActive = async (
-    id: string,
-    isActive: boolean
-  ) => {
-    if (loading) return;
-
-    setLoading(true);
-    setError('');
-
-    try {
-      const response = await fetch(
-        `/api/admin/banners/${id}`,
-        {
-          method: 'PATCH',
-
-          headers: {
-            'Content-Type': 'application/json',
-          },
-
-          body: JSON.stringify({
-            isActive: !isActive,
-          }),
         }
       );
 
-      const data = await response
-        .json()
-        .catch(() => ({}));
+      closeForm();
+    });
+  }
 
-      if (!response.ok) {
-        throw new Error(
-          data.error || 'Failed to update banner status.'
-        );
-      }
+  // ========================================
+  // ACTIVATE / DEACTIVATE BANNER
+  // ========================================
 
-      if (editingId === id) {
-        closeForm();
-      }
+  async function handleToggleActive(
+    banner: Banner
+  ) {
+    await runAction(async () => {
+      await request(
+        `/api/admin/banners/${banner.id}`,
 
-      router.refresh();
+        'PATCH',
 
-    } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : 'Unable to update banner status.'
+        {
+          isActive: !banner.isActive,
+        }
       );
 
-    } finally {
-      setLoading(false);
-    }
-  };
+      if (editingId === banner.id) {
+        closeForm();
+      }
+    });
+  }
 
+  // ========================================
   // DELETE BANNER
+  // ========================================
 
-  const handleDelete = async (id: string) => {
-    if (loading) return;
+  async function handleDelete(id: string) {
+    if (busy || requestLock.current) {
+      return;
+    }
 
     if (
       !window.confirm(
@@ -335,44 +414,17 @@ export default function BannerList({
       return;
     }
 
-    setLoading(true);
-    setError('');
-
-    try {
-      const response = await fetch(
+    await runAction(async () => {
+      await request(
         `/api/admin/banners/${id}`,
-        {
-          method: 'DELETE',
-        }
+        'DELETE'
       );
-
-      const data = await response
-        .json()
-        .catch(() => ({}));
-
-      if (!response.ok) {
-        throw new Error(
-          data.error || 'Failed to delete banner.'
-        );
-      }
 
       if (editingId === id) {
         closeForm();
       }
-
-      router.refresh();
-
-    } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : 'Unable to delete banner.'
-      );
-
-    } finally {
-      setLoading(false);
-    }
-  };
+    });
+  }
 
   return (
     <div className="w-full min-w-0">
@@ -380,26 +432,26 @@ export default function BannerList({
       {/* ADD BANNER BUTTON */}
 
       <div className="mb-5 flex justify-end">
-
         <button
           type="button"
-          disabled={loading}
+          disabled={busy}
           onClick={
-            showForm ? closeForm : openAddForm
+            showForm
+              ? closeForm
+              : openAddForm
           }
           className="flex items-center gap-2 bg-black px-5 py-3 text-xs font-bold tracking-wider text-white transition hover:bg-gray-800 disabled:opacity-50"
         >
-
           {showForm ? (
             <X size={16} />
           ) : (
             <Plus size={16} />
           )}
 
-          {showForm ? 'CANCEL' : 'ADD BANNER'}
-
+          {showForm
+            ? 'CANCEL'
+            : 'ADD BANNER'}
         </button>
-
       </div>
 
       {/* ERROR MESSAGE */}
@@ -413,17 +465,14 @@ export default function BannerList({
         </div>
       )}
 
-      {/* ADD AND EDIT BANNER FORM */}
+      {/* ADD / EDIT BANNER FORM */}
 
       {showForm && (
-
         <form
           onSubmit={handleSave}
           className="mb-6 rounded-lg border border-gray-200 bg-white p-4 sm:p-6"
         >
-
           <div className="mb-6 flex items-center justify-between">
-
             <h3 className="text-lg font-semibold text-gray-900">
               {editingId
                 ? 'Edit Homepage Banner'
@@ -432,76 +481,73 @@ export default function BannerList({
 
             <button
               type="button"
-              disabled={loading}
+              disabled={busy}
               onClick={closeForm}
               aria-label="Close banner form"
               className="text-gray-400 hover:text-black"
             >
               <X size={20} />
             </button>
-
           </div>
 
-          <fieldset disabled={loading}>
+          <fieldset disabled={busy}>
 
             <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
 
-              {/* EYEBROW */}
+              {/* BANNER TITLE */}
 
-              <div>
-
-                <label className={labelClass}>
-                  EYEBROW (TOP SUBTITLE) *
-                </label>
-
-                <input
-                  value={form.eyebrow}
-                  onChange={(e) =>
-                    updateForm('eyebrow', e.target.value)
-                  }
-                  maxLength={200}
-                  required
-                  className={fieldClass}
-                  placeholder="PROFESSIONAL SALON GRADE"
-                />
-
-              </div>
-
-              {/* TITLE */}
-
-              <div>
-
-                <label className={labelClass}>
+              <div className="md:col-span-2">
+                <label
+                  htmlFor="banner-title"
+                  className={labelClass}
+                >
                   TITLE *
                 </label>
 
-                <input
+                <textarea
+                  id="banner-title"
                   value={form.title}
-                  onChange={(e) =>
-                    updateForm('title', e.target.value)
+                  onChange={(event) =>
+                    updateForm(
+                      'title',
+                      event.target.value
+                    )
                   }
                   maxLength={500}
+                  rows={4}
                   required
                   className={fieldClass}
-                  placeholder="HIGH-SPEED HAIR DRYER"
+                  placeholder={
+                    'PROFESSIONAL\nSTYLING.\nPERFECT\nRESULTS.'
+                  }
                 />
 
+                <p className="mt-2 text-xs leading-relaxed text-gray-500">
+                  Press Enter to control line breaks.
+                  Complete words stay together and
+                  automatically resize to fit the banner.
+                  Short titles of up to four words display
+                  one word per line.
+                </p>
               </div>
 
-              {/* DESCRIPTION */}
+              {/* BANNER DESCRIPTION */}
 
               <div className="md:col-span-2">
-
-                <label className={labelClass}>
+                <label
+                  htmlFor="banner-description"
+                  className={labelClass}
+                >
                   DESCRIPTION *
                 </label>
 
                 <textarea
+                  id="banner-description"
                   value={form.description}
-                  onChange={(e) =>
+                  onChange={(event) =>
                     updateForm(
                       'description',
-                      e.target.value
+                      event.target.value
                     )
                   }
                   maxLength={5000}
@@ -510,32 +556,34 @@ export default function BannerList({
                   className={fieldClass}
                   placeholder="Enter promotional banner description..."
                 />
-
               </div>
 
-              {/* SINGLE RESPONSIVE BANNER IMAGE */}
+              {/* BANNER IMAGE */}
 
               <div className="md:col-span-2">
-
                 <div className="rounded-lg border border-gray-200 p-4 sm:p-6">
 
-                  <h4 className="mb-2 flex items-center gap-2 text-sm font-bold tracking-wider">
-
+                  <h4 className="mb-3 flex items-center gap-2 text-sm font-bold tracking-wider">
                     <ImageIcon size={18} />
 
                     BANNER IMAGE *
-
                   </h4>
 
-                  <p className="mb-5 text-xs leading-relaxed text-gray-500">
+                  {/* RECOMMENDED IMAGE SIZE */}
 
-                    Upload an image from your computer
-                    or paste a public image URL.
-                    The same image will automatically
-                    adjust to desktop, tablet and
-                    mobile screens.
+                  <div className="mb-5 rounded-md border border-gray-200 bg-gray-50 p-3">
+                    <p className="text-xs font-semibold text-gray-800">
+                      Recommended: 1500 × 1000 px (3:2)
+                    </p>
 
-                  </p>
+                    <p className="mt-1 text-xs leading-relaxed text-gray-500">
+                      Width: 1500 px — Height: 1000 px.
+                      Use a high-quality landscape image.
+                      The full image will remain visible on
+                      desktop, tablet and mobile without
+                      stretching or cropping.
+                    </p>
+                  </div>
 
                   <ProductImageInput
                     key={editingId ?? 'new-banner'}
@@ -546,23 +594,25 @@ export default function BannerList({
                   />
 
                 </div>
-
               </div>
 
-              {/* BUTTON LABEL */}
+              {/* EDITABLE BUTTON LABEL */}
 
-              <div>
-
-                <label className={labelClass}>
+              <div className="md:col-span-2">
+                <label
+                  htmlFor="banner-button-label"
+                  className={labelClass}
+                >
                   BUTTON LABEL
                 </label>
 
                 <input
+                  id="banner-button-label"
                   value={form.buttonLabel}
-                  onChange={(e) =>
+                  onChange={(event) =>
                     updateForm(
                       'buttonLabel',
-                      e.target.value
+                      event.target.value
                     )
                   }
                   maxLength={100}
@@ -570,69 +620,74 @@ export default function BannerList({
                   placeholder="SHOP NOW"
                 />
 
-              </div>
+                <p className="mt-2 text-xs leading-relaxed text-gray-500">
+                  Only the button text can be changed.
+                  The button always opens Shop All.
+                </p>
 
-              {/* BUTTON TARGET */}
+                {/* BUTTON PREVIEW */}
 
-              <div>
+                <div className="mt-4">
+                  <p className="mb-2 text-xs text-gray-500">
+                    Button Preview
+                  </p>
 
-                <label className={labelClass}>
-                  BUTTON TARGET
-                </label>
+                  <span className="inline-flex max-w-full items-center gap-3 bg-[#c6a77a] px-6 py-4 text-xs font-bold tracking-wider text-black">
+                    <span className="min-w-0 break-words">
+                      {form.buttonLabel.trim() ||
+                        'SHOP NOW'}
+                    </span>
 
-                <input
-                  value={form.buttonTarget}
-                  onChange={(e) =>
-                    updateForm(
-                      'buttonTarget',
-                      e.target.value
-                    )
-                  }
-                  maxLength={200}
-                  className={fieldClass}
-                  placeholder="Shop All"
-                />
-
+                    <ArrowRight
+                      size={16}
+                      className="shrink-0"
+                    />
+                  </span>
+                </div>
               </div>
 
               {/* DISPLAY ORDER */}
 
               <div>
-
-                <label className={labelClass}>
+                <label
+                  htmlFor="banner-display-order"
+                  className={labelClass}
+                >
                   DISPLAY ORDER
                 </label>
 
                 <input
+                  id="banner-display-order"
                   type="number"
                   value={form.displayOrder}
                   min={-2147483648}
                   max={2147483647}
                   step={1}
-                  onChange={(e) =>
+                  onChange={(event) =>
                     updateForm(
                       'displayOrder',
-                      parseInt(e.target.value, 10) || 0
+                      Number(event.target.value)
                     )
                   }
                   className={fieldClass}
                 />
 
+                <p className="mt-2 text-xs text-gray-500">
+                  Lower numbers appear first.
+                </p>
               </div>
 
               {/* ACTIVE STATUS */}
 
               <div className="flex items-center md:pt-6">
-
                 <label className="flex cursor-pointer items-center gap-3">
-
                   <input
                     type="checkbox"
                     checked={form.isActive}
-                    onChange={(e) =>
+                    onChange={(event) =>
                       updateForm(
                         'isActive',
-                        e.target.checked
+                        event.target.checked
                       )
                     }
                     className="h-4 w-4 accent-black"
@@ -641,24 +696,28 @@ export default function BannerList({
                   <span className="text-sm font-medium">
                     Active (Visible on Homepage)
                   </span>
-
                 </label>
-
               </div>
 
             </div>
 
+            {/* AUTOMATIC ROTATION INFORMATION */}
+
+            <p className="mt-5 text-xs leading-relaxed text-gray-500">
+              When multiple banners are live, they
+              automatically rotate every 20 seconds
+              in display order.
+            </p>
+
             {/* FORM ACTIONS */}
 
             <div className="mt-6 flex flex-wrap gap-3 border-t border-gray-100 pt-5">
-
               <button
                 type="submit"
-                disabled={loading}
+                disabled={busy}
                 className="flex items-center justify-center gap-2 bg-black px-6 py-3 text-xs font-bold tracking-wider text-white transition hover:bg-gray-800 disabled:opacity-50"
               >
-
-                {loading && (
+                {busy && (
                   <Loader2
                     size={15}
                     className="animate-spin"
@@ -667,54 +726,45 @@ export default function BannerList({
 
                 {loading
                   ? 'SAVING...'
-                  : editingId
-                    ? 'UPDATE BANNER'
-                    : 'SAVE BANNER'}
-
+                  : isRefreshing
+                    ? 'REFRESHING...'
+                    : editingId
+                      ? 'UPDATE BANNER'
+                      : 'SAVE BANNER'}
               </button>
 
               <button
                 type="button"
-                disabled={loading}
+                disabled={busy}
                 onClick={closeForm}
                 className="border border-gray-300 px-6 py-3 text-xs font-bold tracking-wider hover:bg-gray-50"
               >
                 CANCEL
               </button>
-
             </div>
 
           </fieldset>
-
         </form>
-
       )}
 
-      {/* EXISTING BANNERS */}
+      {/* EXISTING BANNER LIST */}
 
       <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
 
         {initialBanners.length === 0 && (
-
           <div className="rounded-lg border border-gray-200 bg-white p-10 text-center text-sm text-gray-400 md:col-span-2">
-
             No banners found. Add a banner above.
-
           </div>
-
         )}
 
         {initialBanners.map((banner) => (
-
           <div
             key={banner.id}
             className="flex min-w-0 flex-col overflow-hidden rounded-lg border border-gray-200 bg-white"
           >
-
-            {/* RESPONSIVE BANNER PREVIEW */}
+            {/* BANNER IMAGE PREVIEW */}
 
             <div className="relative flex aspect-[16/10] w-full items-center justify-center overflow-hidden bg-[#f6f5f2] p-3">
-
               <BannerPreview
                 key={banner.imageUrl}
                 imageUrl={banner.imageUrl}
@@ -722,7 +772,6 @@ export default function BannerList({
               />
 
               <div className="absolute right-3 top-3 flex flex-wrap gap-2">
-
                 <span
                   className={`rounded px-2 py-1 text-[10px] font-bold uppercase ${
                     banner.isActive
@@ -736,75 +785,44 @@ export default function BannerList({
                 </span>
 
                 <span className="rounded bg-black/80 px-2 py-1 text-[10px] font-bold text-white">
-
                   Order: {banner.displayOrder}
-
                 </span>
-
               </div>
-
             </div>
 
             {/* BANNER INFORMATION */}
 
             <div className="flex flex-1 flex-col p-5">
-
-              <p className="text-[10px] font-bold uppercase tracking-wider text-[#977447]">
-
-                {banner.eyebrow}
-
-              </p>
-
-              <h4 className="mt-2 break-words text-lg font-bold text-gray-900">
-
+              <h4 className="whitespace-pre-line break-words text-lg font-bold text-gray-900">
                 {banner.title}
-
               </h4>
 
-              <p className="mt-2 line-clamp-3 text-sm leading-relaxed text-gray-500">
-
+              <p className="mt-2 line-clamp-3 break-words text-sm leading-relaxed text-gray-500">
                 {banner.description}
-
               </p>
 
-              {banner.buttonLabel && (
+              <p className="mt-3 break-words text-xs text-gray-500">
+                Button:{' '}
 
-                <p className="mt-3 text-xs text-gray-400">
-
-                  Button:{' '}
-
-                  <span className="font-medium text-gray-700">
-
-                    {banner.buttonLabel}
-
-                  </span>
-
-                  {' → '}
-
-                  {banner.buttonTarget}
-
-                </p>
-
-              )}
+                <span className="font-semibold text-gray-800">
+                  {banner.buttonLabel?.trim() ||
+                    'SHOP NOW'}
+                </span>
+              </p>
 
               {/* BANNER ACTIONS */}
 
               <div className="mt-auto pt-5">
-
                 <div className="flex flex-wrap items-center justify-between gap-3 border-t border-gray-100 pt-4">
 
                   <button
                     type="button"
-                    disabled={loading}
+                    disabled={busy}
                     onClick={() =>
-                      handleToggleActive(
-                        banner.id,
-                        banner.isActive
-                      )
+                      handleToggleActive(banner)
                     }
                     className="flex items-center gap-2 text-xs font-medium text-gray-600 hover:text-black disabled:opacity-50"
                   >
-
                     {banner.isActive ? (
                       <EyeOff size={15} />
                     ) : (
@@ -814,14 +832,13 @@ export default function BannerList({
                     {banner.isActive
                       ? 'Deactivate'
                       : 'Activate'}
-
                   </button>
 
                   <div className="flex items-center gap-3">
 
                     <button
                       type="button"
-                      disabled={loading}
+                      disabled={busy}
                       onClick={() =>
                         openEditForm(banner)
                       }
@@ -834,7 +851,7 @@ export default function BannerList({
 
                     <button
                       type="button"
-                      disabled={loading}
+                      disabled={busy}
                       onClick={() =>
                         handleDelete(banner.id)
                       }
@@ -846,19 +863,13 @@ export default function BannerList({
                     </button>
 
                   </div>
-
                 </div>
-
               </div>
-
             </div>
-
           </div>
-
         ))}
 
       </div>
-
     </div>
   );
 }

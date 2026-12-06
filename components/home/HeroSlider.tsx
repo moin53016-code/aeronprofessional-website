@@ -1,13 +1,23 @@
-
 'use client';
 
-import React from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
+import React, {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+} from 'react';
+
+import {
+  motion,
+  AnimatePresence,
+  useReducedMotion,
+} from 'framer-motion';
+
 import {
   ArrowLeft,
   ArrowRight,
 } from 'lucide-react';
-import { PromoSlide } from '@/types';
+
+import type { PromoSlide } from '@/types';
 
 interface HeroSliderProps {
   slides: PromoSlide[];
@@ -16,42 +26,296 @@ interface HeroSliderProps {
   onNavigate: (view: string) => void;
 }
 
-/**
- * Responsive AERON Hero Slider
- *
- * - Full image visible on every device
- * - No cropping or stretching
- * - Image centered automatically
- * - Responsive typography and buttons
- * - Smooth slide transitions
- * - Mobile-friendly navigation
- */
+const AUTO_ROTATE_INTERVAL = 20_000;
 
-export const HeroSlider: React.FC<HeroSliderProps> = ({
+// ==========================================
+// RESPONSIVE HEADING WITHOUT BROKEN WORDS
+// ==========================================
+
+function BannerHeading({
+  title,
+}: {
+  title: string;
+}) {
+  const headingRef =
+    useRef<HTMLHeadingElement>(null);
+
+  const normalizedTitle = title.trim();
+
+  const words = normalizedTitle
+    .split(/\s+/)
+    .filter(Boolean);
+
+  // Preserve explicit line breaks from admin.
+  // Short headings get one complete word per line.
+
+  const lines = normalizedTitle.includes('\n')
+    ? normalizedTitle
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter(Boolean)
+    : words.length <= 4
+      ? words
+      : [normalizedTitle];
+
+  // Automatically reduce font size when a word
+  // is wider than the available content area.
+
+  useLayoutEffect(() => {
+    const heading = headingRef.current;
+
+    const container = heading?.parentElement;
+
+    if (!heading || !container) {
+      return;
+    }
+
+    let disposed = false;
+
+    let previousWidth = -1;
+
+    function fitHeading(force = false) {
+      if (!heading || disposed) return;
+
+      const availableWidth = heading.clientWidth;
+
+      if (availableWidth <= 0) return;
+
+      if (
+        !force &&
+        availableWidth === previousWidth
+      ) {
+        return;
+      }
+
+      previousWidth = availableWidth;
+
+      // Restore original responsive font size.
+
+      heading.style.fontSize = '';
+
+      const originalFontSize = parseFloat(
+        window.getComputedStyle(heading).fontSize
+      );
+
+      const wordElements =
+        heading.querySelectorAll<HTMLElement>(
+          '[data-banner-word]'
+        );
+
+      let longestWordWidth = 0;
+
+      wordElements.forEach((word) => {
+        longestWordWidth = Math.max(
+          longestWordWidth,
+          word.getBoundingClientRect().width
+        );
+      });
+
+      if (
+        longestWordWidth > availableWidth &&
+        originalFontSize > 0
+      ) {
+        const fittedSize =
+          originalFontSize *
+          (availableWidth / longestWordWidth) *
+          0.99;
+
+        heading.style.fontSize =
+          `${fittedSize}px`;
+      }
+    }
+
+    fitHeading(true);
+
+    const observer = new ResizeObserver(() => {
+      fitHeading();
+    });
+
+    observer.observe(container);
+
+    const handleResize = () => {
+      fitHeading(true);
+    };
+
+    window.addEventListener(
+      'resize',
+      handleResize
+    );
+
+    document.fonts.ready.then(() => {
+      if (!disposed) {
+        fitHeading(true);
+      }
+    });
+
+    return () => {
+      disposed = true;
+
+      observer.disconnect();
+
+      window.removeEventListener(
+        'resize',
+        handleResize
+      );
+    };
+  }, [title]);
+
+  return (
+    <h1
+      ref={headingRef}
+      className="
+        serif
+        mb-5
+        w-full
+        min-w-0
+        text-[clamp(2rem,6vw,4.5rem)]
+        leading-[1.1]
+        sm:mb-6
+      "
+      style={{
+        wordBreak: 'normal',
+        overflowWrap: 'normal',
+        hyphens: 'none',
+      }}
+    >
+      {lines.map((line, lineIndex) => (
+        <span
+          key={lineIndex}
+          className="block"
+        >
+          {line
+            .split(/\s+/)
+            .filter(Boolean)
+            .map((word, wordIndex) => (
+              <React.Fragment key={wordIndex}>
+                {wordIndex > 0 && ' '}
+
+                <span
+                  data-banner-word
+                  className="inline-block whitespace-nowrap"
+                >
+                  {word}
+                </span>
+              </React.Fragment>
+            ))}
+        </span>
+      ))}
+    </h1>
+  );
+}
+
+// ==========================================
+// MAIN HOMEPAGE HERO SLIDER
+// ==========================================
+
+export const HeroSlider: React.FC<
+  HeroSliderProps
+> = ({
   slides,
   currentSlide,
   onSlideChange,
   onNavigate,
 }) => {
-  if (!slides.length) {
-    return null;
-  }
+  const prefersReducedMotion =
+    useReducedMotion();
+
+  const slideCount = slides.length;
 
   const safeIndex =
-    ((currentSlide % slides.length) + slides.length) %
-    slides.length;
+    slideCount > 0
+      ? (
+          (currentSlide % slideCount) +
+          slideCount
+        ) % slideCount
+      : 0;
 
   const activeSlide = slides[safeIndex];
 
+  const activeSlideId = activeSlide?.id;
+
+  // ========================================
+  // AUTOMATIC BANNER ROTATION
+  // ========================================
+
+  useEffect(() => {
+    // No rotation when zero or one banner exists.
+
+    if (
+      slideCount <= 1 ||
+      prefersReducedMotion
+    ) {
+      return;
+    }
+
+    let timer: number | undefined;
+
+    function clearTimer() {
+      if (timer !== undefined) {
+        window.clearTimeout(timer);
+        timer = undefined;
+      }
+    }
+
+    function scheduleRotation() {
+      clearTimer();
+
+      // Avoid unnecessary background-tab rotation.
+
+      if (
+        document.visibilityState !== 'visible'
+      ) {
+        return;
+      }
+
+      timer = window.setTimeout(() => {
+        onSlideChange(
+          (safeIndex + 1) % slideCount
+        );
+      }, AUTO_ROTATE_INTERVAL);
+    }
+
+    scheduleRotation();
+
+    document.addEventListener(
+      'visibilitychange',
+      scheduleRotation
+    );
+
+    return () => {
+      clearTimer();
+
+      document.removeEventListener(
+        'visibilitychange',
+        scheduleRotation
+      );
+    };
+  }, [
+    safeIndex,
+    slideCount,
+    activeSlideId,
+    onSlideChange,
+    prefersReducedMotion,
+  ]);
+
+  if (!activeSlide) {
+    return null;
+  }
+
+  const buttonLabel =
+    activeSlide.buttonLabel?.trim() ||
+    'SHOP NOW';
+
   const handlePrev = () => {
     onSlideChange(
-      (safeIndex + slides.length - 1) % slides.length
+      (safeIndex + slideCount - 1) %
+      slideCount
     );
   };
 
   const handleNext = () => {
     onSlideChange(
-      (safeIndex + 1) % slides.length
+      (safeIndex + 1) % slideCount
     );
   };
 
@@ -67,13 +331,19 @@ export const HeroSlider: React.FC<HeroSliderProps> = ({
       "
       aria-label="Aeron promotional banners"
     >
-      <AnimatePresence mode="wait" initial={false}>
+      <AnimatePresence
+        mode="wait"
+        initial={false}
+      >
         <motion.div
-          key={safeIndex}
+          key={activeSlide.id}
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
-          transition={{ duration: 0.45 }}
+          transition={{
+            duration:
+              prefersReducedMotion ? 0 : 0.45,
+          }}
           className="w-full"
         >
           <div
@@ -87,7 +357,8 @@ export const HeroSlider: React.FC<HeroSliderProps> = ({
               lg:grid-cols-2
             "
           >
-            {/* FULL RESPONSIVE BANNER IMAGE */}
+            {/* ORIGINAL RESPONSIVE IMAGE */}
+
             <div
               className="
                 relative
@@ -129,7 +400,8 @@ export const HeroSlider: React.FC<HeroSliderProps> = ({
                       activeSlide.title ||
                       'AERON Professional banner'
                     }
-                    loading={safeIndex === 0 ? 'eager' : 'lazy'}
+                    loading="eager"
+                    decoding="async"
                     draggable={false}
                     className="
                       block
@@ -164,7 +436,8 @@ export const HeroSlider: React.FC<HeroSliderProps> = ({
               </div>
             </div>
 
-            {/* RESPONSIVE HERO CONTENT */}
+            {/* ORIGINAL HERO CONTENT */}
+
             <div
               className="
                 relative
@@ -188,48 +461,31 @@ export const HeroSlider: React.FC<HeroSliderProps> = ({
               "
             >
               <motion.div
-                initial={{ opacity: 0, y: 15 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{
-                  duration: 0.5,
-                  delay: 0.1,
+                initial={
+                  prefersReducedMotion
+                    ? false
+                    : { opacity: 0, y: 15 }
+                }
+                animate={{
+                  opacity: 1,
+                  y: 0,
                 }}
-                className="w-full max-w-xl"
+                transition={{
+                  duration:
+                    prefersReducedMotion ? 0 : 0.5,
+                  delay:
+                    prefersReducedMotion ? 0 : 0.1,
+                }}
+                className="w-full min-w-0 max-w-xl"
               >
-                {/* EYEBROW */}
-                {activeSlide.eyebrow && (
-                  <p
-                    className="
-                      mb-4
-                      break-words
-                      text-[10px]
-                      font-bold
-                      uppercase
-                      tracking-[0.2em]
-                      text-[#c6a77a]
-                      sm:mb-6
-                      sm:text-xs
-                    "
-                  >
-                    {activeSlide.eyebrow}
-                  </p>
-                )}
+                {/* NO EYEBROW OR TOP SUBTITLE */}
 
-                {/* HEADING */}
-                <h1
-                  className="
-                    serif
-                    mb-5
-                    break-words
-                    text-[clamp(2rem,6vw,4.5rem)]
-                    leading-[1.1]
-                    sm:mb-6
-                  "
-                >
-                  {activeSlide.title}
-                </h1>
+                <BannerHeading
+                  title={activeSlide.title}
+                />
 
                 {/* DESCRIPTION */}
+
                 {activeSlide.copy && (
                   <p
                     className="
@@ -248,28 +504,23 @@ export const HeroSlider: React.FC<HeroSliderProps> = ({
                   </p>
                 )}
 
-                {/* HERO ACTION BUTTONS */}
-                <div
-                  className="
-                    flex
-                    w-full
-                    flex-col
-                    gap-3
-                    min-[420px]:flex-row
-                    min-[420px]:flex-wrap
-                  "
-                >
+                {/* SINGLE EDITABLE BUTTON */}
+
+                <div className="flex w-full justify-start">
                   <button
                     type="button"
-                    onClick={() => onNavigate('Shop All')}
+                    onClick={() =>
+                      onNavigate('Shop All')
+                    }
                     className="
                       inline-flex
                       min-h-12
+                      max-w-full
                       items-center
                       justify-center
-                      gap-2
+                      gap-3
                       bg-[#c6a77a]
-                      px-5
+                      px-6
                       py-3
                       text-center
                       text-xs
@@ -278,40 +529,18 @@ export const HeroSlider: React.FC<HeroSliderProps> = ({
                       text-black
                       transition-colors
                       hover:bg-white
-                      sm:px-6
+                      sm:px-8
+                      sm:py-4
                     "
                   >
-                    SHOP NOW
-                    <ArrowRight size={16} />
-                  </button>
+                    <span className="min-w-0 break-words">
+                      {buttonLabel}
+                    </span>
 
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onNavigate('Professional Collection')
-                    }
-                    className="
-                      inline-flex
-                      min-h-12
-                      items-center
-                      justify-center
-                      border
-                      border-white/50
-                      px-5
-                      py-3
-                      text-center
-                      text-xs
-                      font-bold
-                      tracking-wider
-                      text-white
-                      transition-colors
-                      hover:border-white
-                      hover:bg-white
-                      hover:text-black
-                      sm:px-6
-                    "
-                  >
-                    EXPLORE COLLECTION
+                    <ArrowRight
+                      size={16}
+                      className="shrink-0"
+                    />
                   </button>
                 </div>
               </motion.div>
@@ -320,8 +549,9 @@ export const HeroSlider: React.FC<HeroSliderProps> = ({
         </motion.div>
       </AnimatePresence>
 
-      {/* SLIDER NAVIGATION */}
-      {slides.length > 1 && (
+      {/* EXISTING SLIDER NAVIGATION */}
+
+      {slideCount > 1 && (
         <div
           className="
             absolute
@@ -343,24 +573,21 @@ export const HeroSlider: React.FC<HeroSliderProps> = ({
             xl:px-16
           "
         >
-          {/* SLIDE INDICATORS */}
-          <div
-            className="
-              flex
-              min-w-0
-              flex-wrap
-              items-center
-              gap-2
-            "
-          >
-            {slides.map((_, index) => (
+          {/* EXISTING SLIDE INDICATORS */}
+
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            {slides.map((slide, index) => (
               <button
-                key={index}
+                key={slide.id}
                 type="button"
-                onClick={() => onSlideChange(index)}
+                onClick={() =>
+                  onSlideChange(index)
+                }
                 aria-label={`Go to slide ${index + 1}`}
                 aria-current={
-                  index === safeIndex ? 'true' : undefined
+                  index === safeIndex
+                    ? 'true'
+                    : undefined
                 }
                 className="
                   flex
@@ -388,7 +615,8 @@ export const HeroSlider: React.FC<HeroSliderProps> = ({
             ))}
           </div>
 
-          {/* PREVIOUS / NEXT BUTTONS */}
+          {/* EXISTING PREVIOUS / NEXT BUTTONS */}
+
           <div className="flex shrink-0 gap-2">
             <button
               type="button"
