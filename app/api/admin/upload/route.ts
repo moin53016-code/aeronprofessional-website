@@ -41,6 +41,10 @@ import {
   MediaStorageError,
 } from '@/lib/media-storage';
 
+import {
+  checkUploadRateLimit,
+} from '@/lib/upload-rate-limit';
+
 // ROUTE CONFIGURATION
 
 export const runtime = 'nodejs';
@@ -49,23 +53,22 @@ export const dynamic = 'force-dynamic';
 
 export const revalidate = 0;
 
-// SECURE UPLOAD ERROR RESPONSE
+// SECURE ERROR RESPONSE
 
 function uploadError(
   message: string,
-  status: number
+  status: number,
+  headers?: Record<string, string>
 ) {
-
   return secureAdminResponse(
     NextResponse.json(
       {
         success: false,
-
         error: message,
       },
-
       {
         status,
+        headers,
       }
     )
   );
@@ -76,11 +79,8 @@ function uploadError(
 export async function POST(
   request: NextRequest
 ) {
-
   try {
-
-    // VERIFY AUTHENTICATION,
-    // CSRF AND MEDIA PERMISSIONS
+    // AUTHENTICATION, CSRF AND PERMISSIONS
 
     const authorization =
       await authorizeAdmin({
@@ -91,48 +91,75 @@ export async function POST(
       });
 
     if (!authorization.ok) {
-
       return authorization.response;
     }
 
-    const admin =
-      authorization.user;
+    const admin = authorization.user;
 
-    // VERIFY STORAGE CONFIGURATION
+    // CHECK STORAGE CONFIGURATION
 
     if (!isMediaStorageConfigured()) {
-
       return uploadError(
         'Image storage is not configured. Contact the website administrator.',
-
         503
       );
     }
 
-    // READ LIMITED MULTIPART BODY
+    // RATE LIMIT BEFORE READING OR
+    // PROCESSING THE UPLOADED IMAGE
 
-    const body =
-      await readMultipartBody(
-        request,
+    let rateLimit: Awaited<
+      ReturnType<typeof checkUploadRateLimit>
+    >;
 
-        MAX_UPLOAD_REQUEST_SIZE
+    try {
+      rateLimit =
+        await checkUploadRateLimit(admin.id);
+
+    } catch {
+      console.error(
+        '[MEDIA] Unable to verify upload rate limit.'
       );
 
-    if (!body.ok) {
+      return uploadError(
+        'Image upload is temporarily unavailable. Please try again later.',
+        503
+      );
+    }
 
+    if (!rateLimit.allowed) {
+      return uploadError(
+        `Too many upload attempts. Please try again in ${Math.ceil(
+          rateLimit.retryAfter / 60
+        )} minute(s).`,
+
+        429,
+
+        {
+          'Retry-After':
+            String(rateLimit.retryAfter),
+        }
+      );
+    }
+
+    // READ SIZE-LIMITED MULTIPART BODY
+
+    const body = await readMultipartBody(
+      request,
+      MAX_UPLOAD_REQUEST_SIZE
+    );
+
+    if (!body.ok) {
       return body.response;
     }
 
-    const formData =
-      body.data;
+    const formData = body.data;
 
     // REQUIRE EXACTLY ONE IMAGE
 
-    const files =
-      formData.getAll('file');
+    const files = formData.getAll('file');
 
     if (files.length !== 1) {
-
       return badInput(
         'Please select exactly one image.'
       );
@@ -140,12 +167,8 @@ export async function POST(
 
     // REJECT UNEXPECTED FORM FIELDS
 
-    for (
-      const key of formData.keys()
-    ) {
-
+    for (const key of formData.keys()) {
       if (key !== 'file') {
-
         return badInput(
           'Unexpected upload form field.'
         );
@@ -160,58 +183,44 @@ export async function POST(
       !file ||
       typeof file === 'string'
     ) {
-
       return badInput(
         'Please select a valid image file.'
       );
     }
 
-    // VALIDATE MIME TYPE
+    // VERIFY MIME TYPE
 
-    if (
-      !isAllowedImageType(file.type)
-    ) {
-
+    if (!isAllowedImageType(file.type)) {
       return uploadError(
         'Only JPG, PNG, WebP and static GIF images are supported.',
-
         415
       );
     }
 
-    // REJECT EMPTY FILES
+    // REJECT EMPTY IMAGES
 
     if (file.size <= 0) {
-
       return badInput(
         'Image file cannot be empty.'
       );
     }
 
-    // VERIFY MAXIMUM FILE SIZE
+    // VERIFY FILE SIZE
 
-    if (
-      file.size >
-      MAX_IMAGE_SIZE
-    ) {
-
+    if (file.size > MAX_IMAGE_SIZE) {
       return uploadError(
         'Maximum image size is 4 MB.',
-
         413
       );
     }
 
-    // READ ACTUAL IMAGE CONTENTS
+    // READ ACTUAL FILE CONTENTS
 
     const buffer = Buffer.from(
       await file.arrayBuffer()
     );
 
-    if (
-      buffer.length !== file.size
-    ) {
-
+    if (buffer.length !== file.size) {
       return badInput(
         'Invalid image file size.'
       );
@@ -219,21 +228,18 @@ export async function POST(
 
     // VALIDATE AND OPTIMIZE IMAGE
 
-    const processed =
-      await processImage(
-        buffer,
+    const processed = await processImage(
+      buffer,
+      file.type
+    );
 
-        file.type
-      );
+    // UPLOAD OPTIMIZED IMAGE TO VERCEL BLOB
 
-    // SAVE IMAGE TO CLOUD STORAGE
+    const uploaded = await uploadMedia(
+      processed.buffer
+    );
 
-    const uploaded =
-      await uploadMedia(
-        processed.buffer
-      );
-
-    // RECORD ADMIN AUDIT LOG
+    // RECORD ADMIN ACTIVITY
 
     await recordAdminActionSafely(
       admin,
@@ -250,7 +256,7 @@ export async function POST(
       }
     );
 
-    // RETURN SUCCESS RESPONSE
+    // SECURE SUCCESS RESPONSE
 
     return secureAdminResponse(
       NextResponse.json(
@@ -263,23 +269,17 @@ export async function POST(
 
           url: uploaded.url,
 
-          filename:
-            uploaded.filename,
+          filename: uploaded.filename,
 
-          type:
-            processed.contentType,
+          type: processed.contentType,
 
-          size:
-            processed.size,
+          size: processed.size,
 
-          originalSize:
-            file.size,
+          originalSize: file.size,
 
-          width:
-            processed.width,
+          width: processed.width,
 
-          height:
-            processed.height,
+          height: processed.height,
         },
 
         {
@@ -289,35 +289,24 @@ export async function POST(
     );
 
   } catch (error) {
+    // IMAGE VALIDATION ERROR
 
-    // IMAGE VALIDATION FAILURE
-
-    if (
-      error instanceof
-      ImageValidationError
-    ) {
-
+    if (error instanceof ImageValidationError) {
       return uploadError(
         error.message,
-
         400
       );
     }
 
-    // CLOUD STORAGE FAILURE
+    // CLOUD STORAGE ERROR
 
-    if (
-      error instanceof
-      MediaStorageError
-    ) {
-
+    if (error instanceof MediaStorageError) {
       console.error(
         '[MEDIA] Cloud image upload failed.'
       );
 
       return uploadError(
         error.message,
-
         503
       );
     }
@@ -326,7 +315,6 @@ export async function POST(
 
     return apiError(
       error,
-
       'Image upload'
     );
   }
