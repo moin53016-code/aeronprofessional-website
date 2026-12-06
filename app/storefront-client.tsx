@@ -5,8 +5,6 @@ import React, {
   useState,
 } from 'react';
 
-import { useRouter } from 'next/navigation';
-
 import type {
   Product,
   Category,
@@ -15,36 +13,71 @@ import type {
   SortOption,
 } from '@/types';
 
-import { useProductFilters } from '@/hooks/useProductFilters';
+// STOREFRONT HOOKS
 
-import { AnnouncementBar } from '@/components/common/AnnouncementBar';
-import { ToastNotice } from '@/components/common/ToastNotice';
+import {
+  useProductFilters,
+} from '@/hooks/useProductFilters';
+
+import {
+  useStorefrontRefresh,
+} from '@/hooks/useStorefrontRefresh';
+
+// COMMON COMPONENTS
+
+import {
+  AnnouncementBar,
+} from '@/components/common/AnnouncementBar';
+
+import {
+  ToastNotice,
+} from '@/components/common/ToastNotice';
+
+// LAYOUT COMPONENTS
 
 import { Header } from '@/components/layout/Header';
+
 import { Footer } from '@/components/layout/Footer';
-import { SideDrawer } from '@/components/layout/SideDrawer';
 
-import { HomeView } from '@/components/home/HomeView';
-import { ShopView } from '@/components/shop/ShopView';
-import { AboutView } from '@/components/about/AboutView';
+import {
+  SideDrawer,
+} from '@/components/layout/SideDrawer';
 
-import CustomerCareView from '@/components/customer-care/CustomerCareView';
+// WEBSITE VIEWS
 
-import { ProductDetailModal } from '@/components/modals/ProductDetailModal';
-import { WhereToBuyModal } from '@/components/modals/WhereToBuyModal';
+import {
+  HomeView,
+} from '@/components/home/HomeView';
+
+import {
+  ShopView,
+} from '@/components/shop/ShopView';
+
+import {
+  AboutView,
+} from '@/components/about/AboutView';
+
+import CustomerCareView from
+  '@/components/customer-care/CustomerCareView';
+
+// WEBSITE MODALS
+
+import {
+  ProductDetailModal,
+} from '@/components/modals/ProductDetailModal';
+
+import {
+  WhereToBuyModal,
+} from '@/components/modals/WhereToBuyModal';
 
 import {
   SupportModal,
   type SupportTab,
 } from '@/components/modals/SupportModal';
 
-// STOREFRONT REFRESH CONFIGURATION
-
-const REFRESH_INTERVAL = 60000;
-
-const MIN_REFRESH_GAP = 15000;
-
+// ==========================================
 // STOREFRONT PROPS
+// ==========================================
 
 interface StorefrontClientProps {
   products: Product[];
@@ -61,6 +94,10 @@ interface StorefrontClientProps {
   }>;
 }
 
+// ==========================================
+// MAIN STOREFRONT
+// ==========================================
+
 export default function StorefrontClient({
   products,
   categories,
@@ -69,32 +106,46 @@ export default function StorefrontClient({
   faqs,
 }: StorefrontClientProps) {
 
-  const router = useRouter();
+  // OPTIMIZED AUTOMATIC DATA REFRESH
+
+  useStorefrontRefresh();
+
+  // MOBILE NAVIGATION
 
   const [
     isMobileMenuOpen,
     setIsMobileMenuOpen,
   ] = useState(false);
 
+  // PRODUCT DETAILS MODAL
+
   const [
     selectedProduct,
     setSelectedProduct,
   ] = useState<Product | null>(null);
+
+  // PRODUCT PURCHASE MODAL
 
   const [
     whereToBuyProduct,
     setWhereToBuyProduct,
   ] = useState<Product | null>(null);
 
+  // CUSTOMER SUPPORT MODAL
+
   const [
     supportModalTab,
     setSupportModalTab,
   ] = useState<SupportTab>(null);
 
+  // HOMEPAGE HERO SLIDER
+
   const [
     activeSlide,
     setActiveSlide,
   ] = useState(0);
+
+  // PRODUCT SEARCH AND FILTERS
 
   const {
     view,
@@ -110,101 +161,17 @@ export default function StorefrontClient({
     setSort,
     setMaxPrice,
     clearFilters,
-  } = useProductFilters(products, 'Home');
+  } = useProductFilters(
+    products,
+    'Home'
+  );
 
-  // OPTIMIZED AUTOMATIC DATA REFRESH
-
-  useEffect(() => {
-
-    let lastRefreshAt = Date.now();
-
-    const refreshVisiblePage = () => {
-
-      // DO NOT REFRESH BACKGROUND TABS
-
-      if (
-        document.visibilityState !== 'visible'
-      ) {
-        return;
-      }
-
-      // DO NOT REFRESH WHILE OFFLINE
-
-      if (!navigator.onLine) {
-        return;
-      }
-
-      const now = Date.now();
-
-      // PREVENT REPEATED REFRESH REQUESTS
-
-      if (
-        now - lastRefreshAt < MIN_REFRESH_GAP
-      ) {
-        return;
-      }
-
-      lastRefreshAt = now;
-
-      router.refresh();
-    };
-
-    // REFRESH ACTIVE WEBSITE EVERY 60 SECONDS
-
-    const intervalId = window.setInterval(
-      refreshVisiblePage,
-      REFRESH_INTERVAL
-    );
-
-    // REFRESH WHEN USER RETURNS TO WEBSITE
-
-    window.addEventListener(
-      'focus',
-      refreshVisiblePage
-    );
-
-    document.addEventListener(
-      'visibilitychange',
-      refreshVisiblePage
-    );
-
-    // REFRESH AFTER INTERNET RECONNECTION
-
-    window.addEventListener(
-      'online',
-      refreshVisiblePage
-    );
-
-    // CLEANUP EVENT LISTENERS
-
-    return () => {
-
-      window.clearInterval(intervalId);
-
-      window.removeEventListener(
-        'focus',
-        refreshVisiblePage
-      );
-
-      document.removeEventListener(
-        'visibilitychange',
-        refreshVisiblePage
-      );
-
-      window.removeEventListener(
-        'online',
-        refreshVisiblePage
-      );
-    };
-
-  }, [router]);
-
+  // ========================================
   // KEEP HERO SLIDER WITHIN VALID RANGE
+  // ========================================
 
   useEffect(() => {
-
     setActiveSlide((current) => {
-
       if (promoSlides.length === 0) {
         return 0;
       }
@@ -213,15 +180,15 @@ export default function StorefrontClient({
         ? 0
         : current;
     });
-
   }, [promoSlides.length]);
 
-  // KEEP PRODUCT DIALOGS SYNCHRONIZED
+  // ========================================
+  // KEEP PRODUCT MODALS SYNCHRONIZED
+  // ========================================
 
   useEffect(() => {
 
     setSelectedProduct((current) => {
-
       if (!current) {
         return null;
       }
@@ -235,7 +202,6 @@ export default function StorefrontClient({
     });
 
     setWhereToBuyProduct((current) => {
-
       if (!current) {
         return null;
       }
@@ -250,10 +216,13 @@ export default function StorefrontClient({
 
   }, [products]);
 
-  // STOREFRONT NAVIGATION
+  // ========================================
+  // WEBSITE NAVIGATION
+  // ========================================
 
-  const navigateTo = (targetView: string) => {
-
+  function navigateTo(
+    targetView: string
+  ) {
     setView(targetView);
 
     setIsMobileMenuOpen(false);
@@ -266,19 +235,17 @@ export default function StorefrontClient({
 
     setShowSearch(false);
 
-    if (typeof window !== 'undefined') {
+    window.scrollTo({
+      top: 0,
+      behavior: 'smooth',
+    });
+  }
 
-      window.scrollTo({
-        top: 0,
-        behavior: 'smooth',
-      });
-    }
-  };
-
+  // ========================================
   // PRODUCT SEARCH
+  // ========================================
 
-  const handleSearchSubmit = () => {
-
+  function handleSearchSubmit() {
     setView('Shop All');
 
     setShowSearch(false);
@@ -289,59 +256,82 @@ export default function StorefrontClient({
       top: 0,
       behavior: 'smooth',
     });
-  };
+  }
 
-  // MARKETPLACE DIALOG
+  // ========================================
+  // OPEN PRODUCT PURCHASE OPTIONS
+  // ========================================
 
-  const handleWhereToBuy = (
+  function handleWhereToBuy(
     product: Product
-  ) => {
-
+  ) {
     setWhereToBuyProduct(product);
-  };
+  }
 
   const isCustomerCare =
     view === 'Customer Care';
 
-  // STOREFRONT UI
+  // ========================================
+  // RENDER PUBLIC WEBSITE
+  // ========================================
 
   return (
     <div className="min-h-screen">
+
+      {/* ANNOUNCEMENT BAR */}
 
       <AnnouncementBar
         settings={settings}
       />
 
+      {/* WEBSITE HEADER */}
+
       <Header
         activeView={view}
+
         showSearch={showSearch}
+
         searchQuery={search}
+
         onNavigate={navigateTo}
+
         onToggleSearch={() =>
           setShowSearch(
             (previous) => !previous
           )
         }
+
         onSearchChange={(query) => {
           setSearch(query);
           setView('Shop All');
         }}
+
         onSearchSubmit={handleSearchSubmit}
+
         onOpenMobileMenu={() =>
           setIsMobileMenuOpen(true)
         }
       />
 
+      {/* WEBSITE MAIN CONTENT */}
+
       {view === 'Home' ? (
 
         <HomeView
           promoSlides={promoSlides}
+
           currentSlide={activeSlide}
+
           categories={categories}
+
           products={products}
+
           onSlideChange={setActiveSlide}
+
           onNavigate={navigateTo}
+
           onSelectProduct={setSelectedProduct}
+
           onWhereToBuy={handleWhereToBuy}
         />
 
@@ -355,6 +345,7 @@ export default function StorefrontClient({
 
         <CustomerCareView
           settings={settings}
+
           faqs={faqs}
         />
 
@@ -362,14 +353,20 @@ export default function StorefrontClient({
 
         <ShopView
           view={view}
-          categories={categories}
-          products={filteredProducts}
-          search={search}
-          sort={sort}
-          maxPrice={maxPrice}
-          maxCatalogPrice={catalogMaxPrice}
-          onSelectCategory={(category) => {
 
+          categories={categories}
+
+          products={filteredProducts}
+
+          search={search}
+
+          sort={sort}
+
+          maxPrice={maxPrice}
+
+          maxCatalogPrice={catalogMaxPrice}
+
+          onSelectCategory={(category) => {
             setView(category);
 
             setSearch('');
@@ -381,71 +378,87 @@ export default function StorefrontClient({
               behavior: 'smooth',
             });
           }}
+
           onPriceChange={setMaxPrice}
+
           onSearchChange={setSearch}
+
           onSortChange={(value) =>
             setSort(value as SortOption)
           }
+
           onClearFilters={clearFilters}
+
           onSelectProduct={setSelectedProduct}
+
           onWhereToBuy={handleWhereToBuy}
         />
 
       )}
 
-      {/* STOREFRONT FOOTER */}
+      {/* WEBSITE FOOTER */}
 
       {!isCustomerCare && (
-
         <Footer
           onOpenSupport={(tab) =>
             setSupportModalTab(tab)
           }
+
           settings={settings}
         />
-
       )}
+
+      {/* TOAST NOTICE */}
 
       <ToastNotice notice="" />
 
-      {/* MOBILE NAVIGATION */}
+      {/* MOBILE MENU */}
 
       <SideDrawer
         isOpen={isMobileMenuOpen}
+
         categories={categories}
+
         onClose={() =>
           setIsMobileMenuOpen(false)
         }
+
         onNavigate={navigateTo}
       />
 
-      {/* PRODUCT DETAILS */}
+      {/* PRODUCT DETAILS MODAL */}
 
       <ProductDetailModal
         product={selectedProduct}
+
         onClose={() =>
           setSelectedProduct(null)
         }
+
         onWhereToBuy={handleWhereToBuy}
       />
 
-      {/* MARKETPLACE LINKS */}
+      {/* PRODUCT-SPECIFIC MARKETPLACES */}
 
       <WhereToBuyModal
         product={whereToBuyProduct}
+
         onClose={() =>
           setWhereToBuyProduct(null)
         }
       />
 
-      {/* CUSTOMER SUPPORT */}
+      {/* CUSTOMER SUPPORT MODAL */}
 
       <SupportModal
         activeTab={supportModalTab}
+
         onClose={() =>
           setSupportModalTab(null)
         }
+
         settings={settings}
+
         faqs={faqs}
       />
 

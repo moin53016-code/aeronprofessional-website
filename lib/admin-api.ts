@@ -5,7 +5,10 @@ import {
   NextResponse,
 } from 'next/server';
 
-import { revalidatePath } from 'next/cache';
+import {
+  revalidatePath,
+  revalidateTag,
+} from 'next/cache';
 
 import { getSession } from '@/lib/auth';
 
@@ -657,11 +660,19 @@ export function apiError(
 export function refreshAdmin(
   path: string
 ) {
+  // INVALIDATE PUBLIC STOREFRONT DATA
+
+  revalidateTag('aeron-storefront-v1');
+
+  // REFRESH PUBLIC WEBSITE
 
   revalidatePath('/');
 
+  // REFRESH ADMIN DASHBOARD
+
   revalidatePath('/admin');
 
-  revalidatePath(path);
+  // REFRESH SPECIFIC ADMIN PAGE
 
+  revalidatePath(path);
 }
