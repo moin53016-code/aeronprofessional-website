@@ -1,0 +1,11 @@
+BEGIN;
+
+-- PREVENT DUPLICATE NON-EMPTY PRODUCT SKUS
+-- CASE-INSENSITIVE UNIQUE INDEX
+
+CREATE UNIQUE INDEX "products_sku_normalized_key"
+ON "products" (LOWER(BTRIM("sku")))
+WHERE "sku" IS NOT NULL
+  AND BTRIM("sku") <> '';
+
+COMMIT;

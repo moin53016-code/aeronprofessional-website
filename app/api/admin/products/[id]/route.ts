@@ -3,7 +3,6 @@ import { z } from 'zod';
 
 import { prisma } from '@/lib/db';
 import { PERMISSIONS } from '@/lib/permissions';
-import { normalizeImageUrl } from '@/lib/image-url';
 
 import {
   adminDenied,
@@ -25,6 +24,16 @@ import {
   REQUEST_LIMITS,
 } from '@/lib/request-validation';
 
+import {
+  updateProductSchema,
+  productIdSchema,
+  productActionSchema,
+  productInclude,
+  validateProductPrices,
+  prepareProductImages,
+  nextProductTimestamp,
+} from '@/lib/product-validation';
+
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
 
@@ -32,279 +41,60 @@ type Context = {
   params: Promise<{ id: string }>;
 };
 
-// DATABASE INTEGER LIMIT
+// ERROR RESPONSES
 
-const MAX_INT = 2147483647;
-
-// COMMON FIELD VALIDATION
-
-const idSchema = z
-  .string()
-  .min(1)
-  .max(128)
-  .regex(/^[a-zA-Z0-9_-]+$/);
-
-const priceSchema = z
-  .number()
-  .int()
-  .min(0)
-  .max(MAX_INT);
-
-const displayOrderSchema = z
-  .number()
-  .int()
-  .min(-MAX_INT)
-  .max(MAX_INT);
-
-// GENERAL WEBSITE URL VALIDATION
-
-function isValidWebUrl(value: string): boolean {
-  try {
-    const url = new URL(value);
-
-    return (
-      (
-        url.protocol === 'https:' ||
-        url.protocol === 'http:'
-      ) &&
-      Boolean(url.hostname) &&
-      !url.username &&
-      !url.password
-    );
-
-  } catch {
-    return false;
-  }
-}
-
-// SMART IMAGE URL VALIDATION
-
-const imageUrlSchema = z
-  .string()
-  .trim()
-  .min(1, 'Image URL cannot be empty.')
-  .max(2048)
-  .transform((value, ctx) => {
-
-    const normalized = normalizeImageUrl(value);
-
-    if (!normalized || normalized.length > 2048) {
-      ctx.addIssue({
-        code: 'custom',
-        message:
-          'Upload an image or enter a valid HTTPS image URL.',
-      });
-
-      return z.NEVER;
-    }
-
-    // REJECT IMGBB SHARING PAGES
-
-    if (normalized.startsWith('https://')) {
-      const url = new URL(normalized);
-
-      if (
-        url.hostname === 'ibb.co' ||
-        url.hostname === 'www.ibb.co' ||
-        url.hostname === 'imgbb.com' ||
-        url.hostname === 'www.imgbb.com'
-      ) {
-        ctx.addIssue({
-          code: 'custom',
-          message:
-            'Please use the direct image address starting with https://i.ibb.co/ instead of the ImgBB sharing page.',
-        });
-
-        return z.NEVER;
-      }
-    }
-
-    return normalized;
-  });
-
-// MARKETPLACE URL VALIDATION
-
-const marketplaceUrlSchema = z
-  .string()
-  .trim()
-  .max(2048)
-  .refine(
-    isValidWebUrl,
-    'Invalid marketplace URL.'
-  );
-
-// PRODUCT UPDATE VALIDATION
-
-const updateProductSchema = z.object({
-
-  name: z
-    .string()
-    .trim()
-    .min(1)
-    .max(300)
-    .optional(),
-
-  slug: z
-    .string()
-    .trim()
-    .min(1)
-    .max(200)
-    .regex(
-      /^[a-z0-9]+(?:-[a-z0-9]+)*$/,
-      'Invalid product slug.'
-    )
-    .optional(),
-
-  sku: z
-    .string()
-    .trim()
-    .max(100)
-    .nullable()
-    .optional(),
-
-  shortDescription: z
-    .string()
-    .max(5000)
-    .nullable()
-    .optional(),
-
-  description: z
-    .string()
-    .max(50000)
-    .optional(),
-
-  priceInPaise:
-    priceSchema.optional(),
-
-  originalPriceInPaise:
-    priceSchema.nullable().optional(),
-
-  currency: z
-    .string()
-    .regex(/^[A-Z]{3}$/)
-    .optional(),
-
-  status: z
-    .enum([
-      'DRAFT',
-      'ACTIVE',
-      'SOLD_OUT',
-      'ARCHIVED',
-    ])
-    .optional(),
-
-  isFeatured: z.boolean().optional(),
-
-  isNew: z.boolean().optional(),
-
-  displayOrder:
-    displayOrderSchema.optional(),
-
-  badgeText: z
-    .string()
-    .max(100)
-    .nullable()
-    .optional(),
-
-  // SMART PRIMARY IMAGE URL
-
-  primaryImageUrl:
-    imageUrlSchema.nullable().optional(),
-
-  categoryIds: z
-    .array(idSchema)
-    .max(100)
-    .optional(),
-
-  specifications: z
-    .array(
-      z.object({
-        label: z
-          .string()
-          .trim()
-          .min(1)
-          .max(200),
-
-        value: z
-          .string()
-          .max(2000)
-          .nullable()
-          .optional(),
-
-        displayOrder:
-          displayOrderSchema.default(0),
-      })
-    )
-    .max(100)
-    .optional(),
-
-  // SMART PRODUCT IMAGE URLS
-
-  images: z
-    .array(
-      z.object({
-        url: imageUrlSchema,
-
-        altText: z
-          .string()
-          .max(500)
-          .nullable()
-          .optional(),
-
-        displayOrder:
-          displayOrderSchema.default(0),
-
-        isPrimary:
-          z.boolean().default(false),
-      })
-    )
-    .max(50)
-    .optional(),
-
-  marketplaceLinks: z
-    .array(
-      z.object({
-        marketplaceId: idSchema,
-
-        url: marketplaceUrlSchema,
-
-        isActive:
-          z.boolean().default(true),
-
-        displayOrder:
-          displayOrderSchema.default(0),
-      })
-    )
-    .max(50)
-    .optional(),
-});
-
-// PRODUCT STATUS ACTION VALIDATION
-
-const productActionSchema = z.object({
-  action: z.enum([
-    'publish',
-    'unpublish',
-    'sold_out',
-    'archive',
-    'restore',
-  ]),
-});
-
-// PRODUCT NOT FOUND RESPONSE
-
-function productNotFound() {
+function notFound() {
   return secureAdminResponse(
     NextResponse.json(
       {
         success: false,
         error: 'Product not found.',
       },
-      {
-        status: 404,
-      }
+      { status: 404 }
     )
   );
+}
+
+function conflict(message: string) {
+  return secureAdminResponse(
+    NextResponse.json(
+      {
+        success: false,
+        error: message,
+      },
+      { status: 409 }
+    )
+  );
+}
+
+function staleProduct() {
+  return conflict(
+    'This product was modified after you opened it. Reload the page before saving again.'
+  );
+}
+
+function handleProductError(error: unknown) {
+  if (
+    typeof error === 'object' &&
+    error !== null &&
+    'code' in error
+  ) {
+    if (error.code === 'P2002') {
+      return conflict(
+        'Product slug or SKU already exists.'
+      );
+    }
+
+    if (error.code === 'P2025') {
+      return notFound();
+    }
+
+    if (error.code === 'P2034') {
+      return staleProduct();
+    }
+  }
+
+  return apiError(error, 'Product');
 }
 
 // GET INDIVIDUAL PRODUCT
@@ -319,13 +109,11 @@ export async function GET(
       permission: PERMISSIONS.PRODUCT_VIEW,
     });
 
-    if (denied) {
-      return denied;
-    }
+    if (denied) return denied;
 
     const { id } = await params;
 
-    if (!idSchema.safeParse(id).success) {
+    if (!productIdSchema.safeParse(id).success) {
       return badInput('Invalid product identifier.');
     }
 
@@ -333,29 +121,7 @@ export async function GET(
       where: { id },
 
       include: {
-        images: {
-          orderBy: {
-            displayOrder: 'asc',
-          },
-        },
-
-        specifications: {
-          orderBy: {
-            displayOrder: 'asc',
-          },
-        },
-
-        categories: {
-          include: {
-            category: true,
-          },
-        },
-
-        marketplaceLinks: {
-          include: {
-            marketplace: true,
-          },
-        },
+        ...productInclude,
 
         discountProducts: {
           include: {
@@ -365,9 +131,7 @@ export async function GET(
       },
     });
 
-    if (!product) {
-      return productNotFound();
-    }
+    if (!product) return notFound();
 
     return secureAdminResponse(
       NextResponse.json({
@@ -375,9 +139,8 @@ export async function GET(
         product,
       })
     );
-
   } catch (error) {
-    return apiError(error, 'Product');
+    return handleProductError(error);
   }
 }
 
@@ -388,9 +151,6 @@ export async function PUT(
   { params }: Context
 ) {
   try {
-
-    // VERIFY ADMIN PERMISSION
-
     const authorization = await authorizeAdmin({
       request,
       permission: PERMISSIONS.PRODUCT_UPDATE,
@@ -400,25 +160,18 @@ export async function PUT(
       return authorization.response;
     }
 
-    const admin = authorization.user;
     const { id } = await params;
 
-    if (!idSchema.safeParse(id).success) {
+    if (!productIdSchema.safeParse(id).success) {
       return badInput('Invalid product identifier.');
     }
-
-    // SECURE REQUEST BODY VALIDATION
 
     const body = await readJsonBody(
       request,
       REQUEST_LIMITS.PRODUCT
     );
 
-    if (!body.ok) {
-      return body.response;
-    }
-
-    // VALIDATE PRODUCT AND IMAGE URLS
+    if (!body.ok) return body.response;
 
     const parsed = updateProductSchema.safeParse(
       body.data
@@ -427,61 +180,74 @@ export async function PUT(
     if (!parsed.success) {
       const details = z.flattenError(parsed.error);
 
-      const fieldErrors = Object.values(
-        details.fieldErrors
-      ).flat();
-
       return badInput(
-        fieldErrors[0] || 'Invalid product data.',
+        Object.values(details.fieldErrors).flat()[0] ||
+          'Invalid product information.',
         details
       );
     }
 
-    // REJECT EMPTY UPDATES
-
-    if (Object.keys(parsed.data).length === 0) {
-      return badInput('No product changes provided.');
-    }
-
     const {
+      expectedUpdatedAt,
       categoryIds,
       specifications,
       images,
-      marketplaceLinks,
-      ...productData
+      primaryImageUrl,
+      ...data
     } = parsed.data;
 
-    // REMOVE DUPLICATE CATEGORY ASSIGNMENTS
+    // REJECT EMPTY UPDATES
+
+    if (
+      Object.keys(data).length === 0 &&
+      categoryIds === undefined &&
+      specifications === undefined &&
+      images === undefined &&
+      primaryImageUrl === undefined
+    ) {
+      return badInput('No product changes provided.');
+    }
+
+    // IMAGE CHANGES MUST PROVIDE THE IMAGE COLLECTION
+
+    if (
+      primaryImageUrl !== undefined &&
+      images === undefined
+    ) {
+      return badInput(
+        'Image updates must include the product image collection.'
+      );
+    }
+
+    const imageData =
+      images === undefined
+        ? undefined
+        : prepareProductImages(
+            images,
+            primaryImageUrl
+          );
+
+    if (imageData === null) {
+      return badInput(
+        'Invalid or duplicate product images.'
+      );
+    }
 
     const uniqueCategoryIds =
       categoryIds === undefined
         ? undefined
         : [...new Set(categoryIds)];
 
-    // REMOVE DUPLICATE MARKETPLACE LINKS
+    // TRANSACTIONAL PRODUCT UPDATE
 
-    const uniqueMarketplaceLinks =
-      marketplaceLinks === undefined
-        ? undefined
-        : [
-            ...new Map(
-              marketplaceLinks.map((link) => [
-                link.marketplaceId,
-                link,
-              ])
-            ).values(),
-          ];
-
-    // ATOMIC PRODUCT UPDATE AND AUDIT LOGGING
-
-    const updated = await prisma.$transaction(
+    const result = await prisma.$transaction(
       async (tx) => {
-
         const existing = await tx.product.findUnique({
           where: { id },
 
           select: {
             id: true,
+            updatedAt: true,
             publishedAt: true,
             status: true,
             priceInPaise: true,
@@ -491,57 +257,117 @@ export async function PUT(
 
         if (!existing) {
           return {
-            outcome: 'NOT_FOUND' as const,
-          };
+            kind: 'not-found',
+          } as const;
         }
 
-        // VALIDATE EFFECTIVE PRODUCT PRICES
+        // REJECT STALE EDIT FORMS
+
+        if (
+          existing.updatedAt.getTime() !==
+          Date.parse(expectedUpdatedAt)
+        ) {
+          return {
+            kind: 'conflict',
+          } as const;
+        }
+
+        // VALIDATE EFFECTIVE PRICES
 
         const sellingPrice =
-          productData.priceInPaise ??
+          data.priceInPaise ??
           existing.priceInPaise;
 
         const originalPrice =
-          productData.originalPriceInPaise === undefined
+          data.originalPriceInPaise === undefined
             ? existing.originalPriceInPaise
-            : productData.originalPriceInPaise;
+            : data.originalPriceInPaise;
 
-        if (
-          originalPrice !== null &&
-          originalPrice < sellingPrice
-        ) {
+        const priceError = validateProductPrices(
+          sellingPrice,
+          originalPrice
+        );
+
+        if (priceError) {
           return {
-            outcome: 'INVALID_PRICE' as const,
-          };
+            kind: 'invalid-price',
+            message: priceError,
+          } as const;
         }
 
-        // PRESERVE ORIGINAL PUBLICATION DATE
+        // VERIFY SELECTED CATEGORIES
 
-        const publishedAtUpdate =
-          productData.status === 'ACTIVE' &&
-          !existing.publishedAt
-            ? { publishedAt: new Date() }
-            : {};
+        if (
+          uniqueCategoryIds &&
+          uniqueCategoryIds.length > 0
+        ) {
+          const count = await tx.category.count({
+            where: {
+              id: {
+                in: uniqueCategoryIds,
+              },
+            },
+          });
 
-        // UPDATE PRODUCT DETAILS AND PRIMARY IMAGE
+          if (count !== uniqueCategoryIds.length) {
+            return {
+              kind: 'invalid-categories',
+            } as const;
+          }
+        }
 
-        await tx.product.update({
-          where: { id },
+        const status =
+          data.status ?? existing.status;
+
+        // PRESERVE FIRST PUBLICATION DATE
+
+        const publishedAt =
+          existing.publishedAt ??
+          (
+            status === 'ACTIVE' ||
+            status === 'SOLD_OUT'
+              ? new Date()
+              : null
+          );
+
+        // ATOMIC COMPARE-AND-UPDATE
+        // PROTECT AGAINST SIMULTANEOUS WRITES
+
+        const updated = await tx.product.updateMany({
+          where: {
+            id,
+            updatedAt: existing.updatedAt,
+          },
 
           data: {
-            ...productData,
-            ...publishedAtUpdate,
+            ...data,
+
+            publishedAt,
+
+            updatedAt: nextProductTimestamp(
+              existing.updatedAt
+            ),
+
+            ...(imageData
+              ? {
+                  primaryImageUrl:
+                    imageData.primaryImageUrl,
+                }
+              : {}),
           },
         });
 
-        // UPDATE PRODUCT CATEGORIES
+        if (updated.count !== 1) {
+          return {
+            kind: 'conflict',
+          } as const;
+        }
+
+        // UPDATE CATEGORY ASSIGNMENTS
 
         if (uniqueCategoryIds !== undefined) {
-
           await tx.productCategory.deleteMany({
-            where: {
-              productId: id,
-            },
+            where: { productId: id },
           });
 
           if (uniqueCategoryIds.length > 0) {
@@ -556,100 +382,56 @@ export async function PUT(
           }
         }
 
-        // UPDATE PRODUCT SPECIFICATIONS
+        // UPDATE SPECIFICATIONS
 
         if (specifications !== undefined) {
-
           await tx.productSpecification.deleteMany({
-            where: {
-              productId: id,
-            },
+            where: { productId: id },
           });
 
           if (specifications.length > 0) {
             await tx.productSpecification.createMany({
               data: specifications.map((spec) => ({
+                ...spec,
                 productId: id,
-                label: spec.label,
-                value: spec.value,
-                displayOrder: spec.displayOrder,
               })),
             });
           }
         }
 
-        // UPDATE NORMALIZED PRODUCT IMAGES
+        // UPDATE PRODUCT IMAGES ONLY WHEN PROVIDED
 
-        if (images !== undefined) {
-
+        if (imageData) {
           await tx.productImage.deleteMany({
-            where: {
-              productId: id,
-            },
+            where: { productId: id },
           });
 
-          if (images.length > 0) {
+          if (imageData.images.length > 0) {
             await tx.productImage.createMany({
-              data: images.map((image) => ({
+              data: imageData.images.map((image) => ({
+                ...image,
                 productId: id,
-
-                url: image.url,
-
-                altText: image.altText,
-
-                displayOrder: image.displayOrder,
-
-                isPrimary: image.isPrimary,
               })),
             });
           }
         }
 
-        // UPDATE MARKETPLACE LINKS
-
-        if (uniqueMarketplaceLinks !== undefined) {
-
-          await tx.productMarketplaceLink.deleteMany({
-            where: {
-              productId: id,
-            },
-          });
-
-          if (uniqueMarketplaceLinks.length > 0) {
-            await tx.productMarketplaceLink.createMany({
-              data: uniqueMarketplaceLinks.map((link) => ({
-                productId: id,
-                marketplaceId: link.marketplaceId,
-                url: link.url,
-                isActive: link.isActive,
-                displayOrder: link.displayOrder,
-              })),
-            });
-          }
-        }
-
-        // RECORD PRODUCT UPDATE
+        // MARKETPLACE LINKS AND DISCOUNT ASSIGNMENTS
+        // ARE INTENTIONALLY NOT MODIFIED
 
         await recordAdminAction(
-          admin,
+          authorization.user,
           {
             action: AUDIT_ACTIONS.PRODUCT_UPDATED,
-
             entityType: AUDIT_ENTITIES.PRODUCT,
-
             entityId: id,
           },
           tx
         );
 
-        // RECORD STATUS CHANGE
-
-        if (
-          productData.status !== undefined &&
-          productData.status !== existing.status
-        ) {
+        if (status !== existing.status) {
           await recordAdminAction(
-            admin,
+            authorization.user,
             {
               action:
                 AUDIT_ACTIONS.PRODUCT_STATUS_CHANGED,
@@ -662,74 +444,58 @@ export async function PUT(
           );
         }
 
-        // RETURN UPDATED PRODUCT
-
-        const product = await tx.product.findUniqueOrThrow({
-          where: { id },
-
-          include: {
-            images: true,
-
-            specifications: true,
-
-            categories: {
-              include: {
-                category: true,
-              },
-            },
-
-            marketplaceLinks: {
-              include: {
-                marketplace: true,
-              },
-            },
-          },
-        });
+        const product =
+          await tx.product.findUniqueOrThrow({
+            where: { id },
+            include: productInclude,
+          });
 
         return {
-          outcome: 'UPDATED' as const,
+          kind: 'updated',
           product,
-        };
+        } as const;
       }
     );
 
-    if (updated.outcome === 'NOT_FOUND') {
-      return productNotFound();
+    if (result.kind === 'not-found') {
+      return notFound();
     }
 
-    if (updated.outcome === 'INVALID_PRICE') {
+    if (result.kind === 'conflict') {
+      return staleProduct();
+    }
+
+    if (result.kind === 'invalid-price') {
+      return badInput(result.message);
+    }
+
+    if (result.kind === 'invalid-categories') {
       return badInput(
-        'Original price cannot be lower than selling price.'
+        'One or more selected categories no longer exist.'
       );
     }
-
-    // REFRESH WEBSITE AND ADMIN PANEL
 
     refreshAdmin('/admin/products');
 
     return secureAdminResponse(
       NextResponse.json({
         success: true,
-
-        product: updated.product,
-
+        product: result.product,
         message: 'Product updated successfully.',
       })
     );
-
   } catch (error) {
-    return apiError(error, 'Product');
+    return handleProductError(error);
   }
 }
 
-// PRODUCT STATUS ACTIONS
+// PRODUCT STATUS UPDATE
 
 export async function PATCH(
   request: NextRequest,
   { params }: Context
 ) {
   try {
-
     const authorization = await authorizeAdmin({
       request,
       permission: PERMISSIONS.PRODUCT_UPDATE,
@@ -739,23 +505,18 @@ export async function PATCH(
       return authorization.response;
     }
 
-    const admin = authorization.user;
     const { id } = await params;
 
-    if (!idSchema.safeParse(id).success) {
+    if (!productIdSchema.safeParse(id).success) {
       return badInput('Invalid product identifier.');
     }
-
-    // MAXIMUM STATUS REQUEST SIZE: 4 KB
 
     const body = await readJsonBody(
       request,
       4 * 1024
     );
 
-    if (!body.ok) {
-      return body.response;
-    }
+    if (!body.ok) return body.response;
 
     const parsed = productActionSchema.safeParse(
       body.data
@@ -765,93 +526,128 @@ export async function PATCH(
       return badInput('Invalid product action.');
     }
 
-    let updateData: {
-      status:
-        | 'ACTIVE'
-        | 'DRAFT'
-        | 'SOLD_OUT'
-        | 'ARCHIVED';
+    const statusMap = {
+      publish: 'ACTIVE',
+      unpublish: 'DRAFT',
+      sold_out: 'SOLD_OUT',
+      archive: 'ARCHIVED',
+      restore: 'ACTIVE',
+    } as const;
 
-      publishedAt?: Date;
-    };
+    const status = statusMap[parsed.data.action];
 
-    switch (parsed.data.action) {
-
-      case 'publish':
-        updateData = {
-          status: 'ACTIVE',
-          publishedAt: new Date(),
-        };
-        break;
-
-      case 'unpublish':
-        updateData = {
-          status: 'DRAFT',
-        };
-        break;
-
-      case 'sold_out':
-        updateData = {
-          status: 'SOLD_OUT',
-        };
-        break;
-
-      case 'archive':
-        updateData = {
-          status: 'ARCHIVED',
-        };
-        break;
-
-      case 'restore':
-        updateData = {
-          status: 'ACTIVE',
-        };
-        break;
-    }
-
-    // ATOMIC STATUS UPDATE AND AUDIT LOGGING
-
-    const product = await prisma.$transaction(
+    const result = await prisma.$transaction(
       async (tx) => {
+        const existing = await tx.product.findUnique({
+          where: { id },
+        });
 
-        const updatedProduct =
-          await tx.product.update({
+        if (!existing) {
+          return {
+            kind: 'not-found',
+          } as const;
+        }
+
+        if (
+          status === 'ACTIVE' ||
+          status === 'SOLD_OUT'
+        ) {
+          const priceError = validateProductPrices(
+            existing.priceInPaise,
+            existing.originalPriceInPaise
+          );
+
+          if (priceError) {
+            return {
+              kind: 'invalid-price',
+              message: priceError,
+            } as const;
+          }
+        }
+
+        const updated = await tx.product.updateMany({
+          where: {
+            id,
+            updatedAt: existing.updatedAt,
+          },
+
+          data: {
+            status,
+
+            publishedAt:
+              existing.publishedAt ??
+              (
+                status === 'ACTIVE' ||
+                status === 'SOLD_OUT'
+                  ? new Date()
+                  : null
+              ),
+
+            updatedAt: nextProductTimestamp(
+              existing.updatedAt
+            ),
+          },
+        });
+
+        if (updated.count !== 1) {
+          return {
+            kind: 'conflict',
+          } as const;
+        }
+
+        if (status !== existing.status) {
+          await recordAdminAction(
+            authorization.user,
+            {
+              action:
+                AUDIT_ACTIONS.PRODUCT_STATUS_CHANGED,
+
+              entityType: AUDIT_ENTITIES.PRODUCT,
+
+              entityId: id,
+            },
+            tx
+          );
+        }
+
+        const product =
+          await tx.product.findUniqueOrThrow({
             where: { id },
-            data: updateData,
           });
 
-        await recordAdminAction(
-          admin,
-          {
-            action:
-              AUDIT_ACTIONS.PRODUCT_STATUS_CHANGED,
-
-            entityType: AUDIT_ENTITIES.PRODUCT,
-
-            entityId: id,
-          },
-          tx
-        );
-
-        return updatedProduct;
+        return {
+          kind: 'updated',
+          product,
+        } as const;
       }
     );
+
+    if (result.kind === 'not-found') {
+      return notFound();
+    }
+
+    if (result.kind === 'conflict') {
+      return staleProduct();
+    }
+
+    if (result.kind === 'invalid-price') {
+      return badInput(result.message);
+    }
 
     refreshAdmin('/admin/products');
 
     return secureAdminResponse(
       NextResponse.json({
         success: true,
-        product,
+        product: result.product,
       })
     );
-
   } catch (error) {
-    return apiError(error, 'Product');
+    return handleProductError(error);
   }
 }
 
-// PERMANENT PRODUCT DELETION
+// PERMANENT DELETE
 // OWNER AND ADMIN ONLY
 
 export async function DELETE(
@@ -859,7 +655,6 @@ export async function DELETE(
   { params }: Context
 ) {
   try {
-
     const authorization = await authorizeAdmin({
       request,
       permission: PERMISSIONS.PRODUCT_DELETE,
@@ -869,49 +664,49 @@ export async function DELETE(
       return authorization.response;
     }
 
-    const admin = authorization.user;
     const { id } = await params;
 
-    if (!idSchema.safeParse(id).success) {
+    if (!productIdSchema.safeParse(id).success) {
       return badInput('Invalid product identifier.');
     }
 
-    // ATOMIC PRODUCT DELETION AND AUDIT LOGGING
+    const deleted = await prisma.$transaction(
+      async (tx) => {
+        const result = await tx.product.deleteMany({
+          where: { id },
+        });
 
-    await prisma.$transaction(async (tx) => {
+        if (result.count !== 1) {
+          return false;
+        }
 
-      await tx.product.delete({
-        where: { id },
-      });
+        await recordAdminAction(
+          authorization.user,
+          {
+            action: AUDIT_ACTIONS.PRODUCT_DELETED,
+            entityType: AUDIT_ENTITIES.PRODUCT,
+            entityId: id,
+          },
+          tx
+        );
 
-      await recordAdminAction(
-        admin,
-        {
-          action: AUDIT_ACTIONS.PRODUCT_DELETED,
+        return true;
+      }
+    );
 
-          entityType: AUDIT_ENTITIES.PRODUCT,
-
-          entityId: id,
-        },
-        tx
-      );
-    });
+    if (!deleted) return notFound();
 
     refreshAdmin('/admin/products');
 
     return secureAdminResponse(
       NextResponse.json({
         success: true,
-
         deleted: true,
-
         deletedProductCount: 1,
-
         message: 'Product permanently deleted.',
       })
     );
-
   } catch (error) {
-    return apiError(error, 'Product');
+    return handleProductError(error);
   }
 }
