@@ -23,7 +23,7 @@
     "@neondatabase/serverless": "1.2.1",
     "@prisma/adapter-neon": "7.10.1",
     "@prisma/client": "7.10.1",
-    "@vercel/blob": "^2.4.0",
+    "@vercel/blob": "2.9.0",
     "bcryptjs": "^3.0.3",
     "dotenv": "^17.2.3",
     "framer-motion": "^12.0.0",
@@ -36,7 +36,6 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@opennextjs/cloudflare": "^0.2.1",
     "@types/bcryptjs": "^3.0.0",
     "@types/node": "^22.0.0",
     "@types/react": "^19.0.0",
@@ -51,6 +50,9 @@
     "next": {
       "postcss": "8.5.33"
     },
-    "effect": "3.22.1"
+    "effect": "3.22.1",
+    "@vercel/cli-config": {
+      "zod": "4.6.7"
+    }
   }
 }
