@@ -1,47 +1,73 @@
+'use client';
 
 import React from 'react';
-import { Product } from '@/types';
-import { fmt, calcDiscountPercent } from '@/utils/format';
+
+import Link from 'next/link';
+
+import {
+  ArrowUpRight,
+} from 'lucide-react';
+
+import type { Product } from '@/types';
+
+import {
+  fmt,
+  calcDiscountPercent,
+} from '@/utils/format';
+
+import {
+  getProductPath,
+} from '@/lib/product-path';
 
 interface ProductCardProps {
   product: Product;
+
   onSelect: (product: Product) => void;
+
   onWhereToBuy: (product: Product) => void;
 }
 
-/**
- * Responsive product card:
- * - Full image visible
- * - Center aligned
- * - No cropping or stretching
- * - Responsive on all screens
- */
-export const ProductCard: React.FC<ProductCardProps> = ({
+export const ProductCard: React.FC<
+  ProductCardProps
+> = ({
   product,
   onSelect,
   onWhereToBuy,
 }) => {
-  const discountPercent = calcDiscountPercent(
-    product.price,
-    product.originalPrice ?? 0
-  );
+  const discountPercent =
+    calcDiscountPercent(
+      product.price,
+      product.originalPrice ?? 0
+    );
 
-  const isSoldOut = product.status === 'SOLD_OUT';
+  const isSoldOut =
+    product.status === 'SOLD_OUT';
+
+  const productPath =
+    getProductPath(product.slug);
 
   return (
-    <div className="product-card group bg-white">
+    <article className="product-card group bg-white">
+
       {/* PRODUCT IMAGE */}
-      <div
-        className="card-image relative aspect-[4/4.4] w-full cursor-pointer bg-white"
+
+      <button
+        type="button"
+        aria-label={`View ${product.name}`}
         onClick={() => onSelect(product)}
+        className="card-image relative block aspect-[4/4.4] w-full cursor-pointer bg-white"
       >
+
         <div className="absolute inset-0 flex items-center justify-center p-4 sm:p-5 md:p-6">
+
           {product.image ? (
+
             <img
               src={product.image}
               alt={product.name}
               loading="lazy"
-              className="block !w-full !h-full !object-contain !object-center"
+              decoding="async"
+              className="block !h-full !w-full !object-contain !object-center"
               style={{
                 maxWidth: '100%',
                 maxHeight: '100%',
@@ -49,53 +75,67 @@ export const ProductCard: React.FC<ProductCardProps> = ({
                 objectPosition: 'center',
               }}
             />
+
           ) : (
-            <div className="w-full h-full flex items-center justify-center bg-[#f6f4ef]">
+
+            <div className="flex h-full w-full items-center justify-center bg-[#f6f4ef]">
               <span className="text-xs text-gray-400">
                 No image available
               </span>
             </div>
+
           )}
+
         </div>
 
         {/* PRODUCT BADGE */}
+
         {product.badge && (
-          <span className="absolute top-3 left-3 z-10 bg-[#191919] text-white text-[9px] tracking-[.16em] px-3 py-2">
+          <span className="absolute left-3 top-3 z-10 bg-[#191919] px-3 py-2 text-[9px] tracking-[.16em] text-white">
             {product.badge}
           </span>
         )}
 
         {/* SOLD OUT OVERLAY */}
+
         {isSoldOut && (
-          <div className="absolute inset-0 z-20 bg-black/40 flex items-center justify-center">
-            <span className="bg-white text-black text-[9px] tracking-[.16em] font-bold px-4 py-2">
+          <div className="absolute inset-0 z-20 flex items-center justify-center bg-black/40">
+            <span className="bg-white px-4 py-2 text-[9px] font-bold tracking-[.16em] text-black">
               SOLD OUT
             </span>
           </div>
         )}
-      </div>
+
+      </button>
 
       {/* PRODUCT INFORMATION */}
+
       <div className="p-4">
+
         <p className="tag mb-2">
           {product.category}
         </p>
 
+        {/* KEEP EXISTING QUICK VIEW MODAL */}
+
         <button
           type="button"
           onClick={() => onSelect(product)}
-          className="text-left text-sm font-semibold min-h-[40px] hover:text-[#987345]"
+          className="min-h-[40px] text-left text-sm font-semibold hover:text-[#987345]"
         >
           {product.name}
         </button>
 
         {/* PRICING */}
-        <div className="flex gap-2 items-center flex-wrap mt-2">
+
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+
           <b>{fmt(product.price)}</b>
 
-          {product.originalPrice &&
+          {product.originalPrice !== undefined &&
             product.originalPrice > product.price && (
               <>
+
                 <s className="text-xs text-gray-400">
                   {fmt(product.originalPrice)}
                 </s>
@@ -105,28 +145,52 @@ export const ProductCard: React.FC<ProductCardProps> = ({
                     {discountPercent}% OFF
                   </span>
                 )}
+
               </>
             )}
+
         </div>
 
-        {/* WHERE TO BUY BUTTON */}
+        {/* CRAWLABLE PRODUCT PAGE LINK */}
+
+        <Link
+          href={productPath}
+          prefetch={false}
+          aria-label={`View full details of ${product.name}`}
+          className="mt-3 inline-flex items-center gap-1 text-[11px] font-medium text-[#987345] underline-offset-4 hover:underline"
+        >
+          View product details
+
+          <ArrowUpRight size={12} />
+
+        </Link>
+
+        {/* EXISTING WHERE TO BUY BUTTON */}
+
         <div className="mt-4 flex justify-center">
+
           <button
             type="button"
             onClick={() =>
-              !isSoldOut && onWhereToBuy(product)
+              !isSoldOut &&
+              onWhereToBuy(product)
             }
             disabled={isSoldOut}
-            className={`w-full text-[11px] tracking-wider font-bold py-3 text-center transition ${
+            className={`w-full py-3 text-center text-[11px] font-bold tracking-wider transition ${
               isSoldOut
-                ? 'bg-gray-200 text-gray-400 cursor-not-allowed'
+                ? 'cursor-not-allowed bg-gray-200 text-gray-400'
                 : 'bg-black text-white hover:bg-[#9b784c]'
             }`}
           >
-            {isSoldOut ? 'SOLD OUT' : 'WHERE TO BUY'}
+            {isSoldOut
+              ? 'SOLD OUT'
+              : 'WHERE TO BUY'}
           </button>
+
         </div>
+
       </div>
-    </div>
+
+    </article>
   );
 };
