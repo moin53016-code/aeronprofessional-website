@@ -1,157 +1,513 @@
-import React, { useState } from 'react';
-import { X, MessageCircle, Mail, ShieldCheck, ChevronDown, ChevronUp, PackageCheck } from 'lucide-react';
-import { SiteSettings } from '@/types';
+'use client';
 
-export type SupportTab = 'contact' | 'faqs' | 'warranty' | 'bulk' | null;
+import React, {
+  useEffect,
+  useState,
+} from 'react';
+
+import {
+  X,
+  ShieldCheck,
+  ChevronDown,
+  ChevronUp,
+  PackageCheck,
+  FileText,
+  ArrowUpRight,
+  Check,
+} from 'lucide-react';
+
+import type { SiteSettings } from '@/types';
+
+import ContactCards from
+  '@/components/customer-care/ContactCards';
+
+import {
+  resolveWhatsAppHref,
+  resolveWarrantyHref,
+  createEmailHref,
+} from '@/lib/support-links';
+
+// SUPPORT TAB TYPES
+
+export type SupportTab =
+  | 'contact'
+  | 'faqs'
+  | 'warranty'
+  | 'bulk'
+  | null;
+
+type ActiveSupportTab =
+  Exclude<SupportTab, null>;
 
 interface SupportModalProps {
   activeTab: SupportTab;
   onClose: () => void;
   settings: SiteSettings;
-  faqs?: Array<{ question: string; answer: string }>;
+
+  faqs?: Array<{
+    question: string;
+    answer: string;
+  }>;
 }
 
-const DEFAULT_FAQS = [
+// SUPPORT TABS
+
+const tabs: {
+  id: ActiveSupportTab;
+  label: string;
+}[] = [
   {
-    question: 'Where can I buy authentic AERON tools?',
-    answer: 'Authentic AERON Professional styling tools are officially sold through verified store listings on Amazon, Flipkart, Nykaa, and authorized salon distribution partners. Always ensure you purchase from the official brand listing.',
+    id: 'contact',
+    label: 'Contact Us',
   },
   {
-    question: 'How do shipping, delivery, and returns work?',
-    answer: 'Because orders are fulfilled directly by our marketplace partners (such as Amazon Prime and Flipkart Assured), delivery timelines, real-time tracking, and 7-day replacement/return windows are safely managed under their official buyer protection policies.',
+    id: 'faqs',
+    label: 'FAQs',
   },
   {
-    question: 'What is the warranty period for AERON tools?',
-    answer: 'All AERON styling appliances come with a standard 1-Year Manufacturer Warranty covering heating elements, thermal controls, and motor defects from the date of purchase.',
+    id: 'warranty',
+    label: 'Warranty',
   },
   {
-    question: 'How do I claim or register my warranty?',
-    answer: 'No complicated registration required! Just keep a PDF or screenshot of your Amazon/Flipkart invoice. If you ever need support, simply send your invoice and a short video of the issue to our WhatsApp support number.',
-  },
-  {
-    question: 'Are AERON tools suitable for salon and daily use?',
-    answer: 'Yes, our appliances are engineered with salon-grade tourmaline-ceramic technology, rapid PTC heaters, and 360-degree swivel cords specifically built to withstand high-repetition professional salon styling.',
+    id: 'bulk',
+    label: 'Salon & Bulk Orders',
   },
 ];
 
-export const SupportModal: React.FC<SupportModalProps> = ({
+const buttonClass =
+  'btn btn-dark flex w-full items-center justify-center gap-2 text-center';
+
+// MAIN SUPPORT MODAL
+
+export const SupportModal: React.FC<
+  SupportModalProps
+> = ({
   activeTab,
   onClose,
   settings,
   faqs,
 }) => {
-  const [currentTab, setCurrentTab] = useState<SupportTab>(activeTab || 'faqs');
-  const [openFaqIndex, setOpenFaqIndex] = useState<number | null>(0);
+  const [currentTab, setCurrentTab] =
+    useState<ActiveSupportTab>(
+      activeTab ?? 'contact'
+    );
 
-  React.useEffect(() => {
-    if (activeTab) setCurrentTab(activeTab);
+  const [openFaq, setOpenFaq] =
+    useState<string | null>(null);
+
+  // SYNC OPENED SUPPORT TAB
+
+  useEffect(() => {
+    if (activeTab) {
+      setCurrentTab(activeTab);
+      setOpenFaq(null);
+    }
   }, [activeTab]);
+
+  // CLOSE ON ESCAPE KEY
+
+  useEffect(() => {
+    if (!activeTab) return;
+
+    function handleKeyDown(
+      event: KeyboardEvent
+    ) {
+      if (event.key === 'Escape') {
+        onClose();
+      }
+    }
+
+    window.addEventListener(
+      'keydown',
+      handleKeyDown
+    );
+
+    return () => {
+      window.removeEventListener(
+        'keydown',
+        handleKeyDown
+      );
+    };
+  }, [activeTab, onClose]);
 
   if (!activeTab) return null;
 
-  const faqList = (faqs && faqs.length > 0) ? faqs : DEFAULT_FAQS;
-  const whatsappUrl = `https://wa.me/${settings.whatsappNumber}?text=${encodeURIComponent(settings.whatsappMessage)}`;
-  const warrantyWhatsappUrl = `https://wa.me/${settings.whatsappNumber}?text=${encodeURIComponent('Hi AERON, I want to register my warranty for my recent purchase.')}`;
-  const bulkWhatsappUrl = `https://wa.me/${settings.whatsappNumber}?text=${encodeURIComponent('Hi AERON, I am a salon owner interested in bulk purchases.')}`;
+  // CENTRALIZED ADMIN CONTACT SETTINGS
+
+  const whatsappHref =
+    resolveWhatsAppHref(settings);
+
+  const warrantyHref =
+    resolveWarrantyHref(settings);
+
+  const emailHref =
+    createEmailHref(settings.supportEmail);
+
+  // USE ONLY ADMIN CONFIGURED ACTIVE FAQS
+
+  const faqList = faqs ?? [];
 
   return (
-    <div className="modal">
-      <div className="overlay" onClick={onClose} />
+    <div
+      className="modal"
+      role="dialog"
+      aria-modal="true"
+      aria-label="AERON Customer Support"
+    >
+
+      <div
+        className="overlay"
+        onClick={onClose}
+      />
+
       <div className="modal-panel z-[81] max-w-2xl p-6 md:p-8">
-        <button className="absolute right-4 top-4 z-10 bg-white p-2 hover:bg-gray-100 transition" aria-label="Close dialog" onClick={onClose}>
+
+        {/* CLOSE BUTTON */}
+
+        <button
+          type="button"
+          className="absolute right-4 top-4 z-10 bg-white p-2 transition hover:bg-gray-100"
+          aria-label="Close dialog"
+          onClick={onClose}
+        >
           <X size={20} />
         </button>
 
-        <div className="flex border-b border-[#e5e1d9] gap-2 md:gap-6 mb-6 overflow-x-auto text-xs font-bold tracking-wider uppercase">
-          {(['contact', 'faqs', 'warranty', 'bulk'] as SupportTab[]).map((tab) => (
+        {/* SUPPORT NAVIGATION */}
+
+        <div className="mb-6 flex gap-2 overflow-x-auto border-b border-[#e5e1d9] pr-8 text-xs font-bold uppercase tracking-wider md:gap-6">
+
+          {tabs.map((tab) => (
             <button
-              key={tab!}
-              onClick={() => setCurrentTab(tab)}
-              className={`pb-3 border-b-2 transition whitespace-nowrap ${currentTab === tab ? 'border-black text-black' : 'border-transparent text-gray-400 hover:text-black'}`}
+              key={tab.id}
+              type="button"
+              aria-pressed={
+                currentTab === tab.id
+              }
+              onClick={() => {
+                setCurrentTab(tab.id);
+                setOpenFaq(null);
+              }}
+              className={`whitespace-nowrap border-b-2 pb-3 transition ${
+                currentTab === tab.id
+                  ? 'border-black text-black'
+                  : 'border-transparent text-gray-400 hover:text-black'
+              }`}
             >
-              {tab === 'contact' ? 'Contact Us' : tab === 'faqs' ? 'FAQs' : tab === 'warranty' ? 'Warranty' : 'Salon & Bulk Orders'}
+              {tab.label}
             </button>
           ))}
+
         </div>
+
+        {/* CONTACT US */}
 
         {currentTab === 'contact' && (
           <div>
-            <p className="tag">GET IN TOUCH</p>
-            <h2 className="serif text-3xl mt-1 mb-3">Customer Support</h2>
-            <p className="text-sm text-gray-600 mb-6 leading-6">
-              Have questions about an AERON tool? Our team is available Mon – Sat (10:00 AM – 7:00 PM IST).
+
+            <p className="tag">
+              GET IN TOUCH
             </p>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <a href={whatsappUrl} target="_blank" rel="noopener noreferrer" className="flex items-center gap-4 p-4 border border-[#e5e1d9] bg-[#faf8f5] hover:border-black transition group">
-                <div className="w-12 h-12 bg-[#25D366] text-white rounded-full flex items-center justify-center shrink-0"><MessageCircle size={24} /></div>
-                <div>
-                  <h4 className="font-bold text-sm">WhatsApp Chat</h4>
-                  <p className="text-xs text-gray-500 mt-0.5">Quick replies in minutes</p>
-                </div>
-              </a>
-              <a href={`mailto:${settings.supportEmail}?subject=AERON%20Customer%20Inquiry`} className="flex items-center gap-4 p-4 border border-[#e5e1d9] bg-[#faf8f5] hover:border-black transition group">
-                <div className="w-12 h-12 bg-[#171717] text-white rounded-full flex items-center justify-center shrink-0"><Mail size={22} /></div>
-                <div>
-                  <h4 className="font-bold text-sm">Email Support</h4>
-                  <p className="text-xs text-gray-500 mt-0.5">{settings.supportEmail}</p>
-                </div>
-              </a>
-            </div>
+
+            <h2 className="serif mb-3 mt-1 text-3xl">
+              Customer Support
+            </h2>
+
+            <p className="mb-6 text-sm leading-6 text-gray-600">
+              Have questions about an AERON tool?
+              Contact our team using the available
+              options below.
+            </p>
+
+            <ContactCards settings={settings} />
+
           </div>
         )}
+
+        {/* FAQ SECTION */}
 
         {currentTab === 'faqs' && (
           <div>
-            <p className="tag">HELP & ASSISTANCE</p>
-            <h2 className="serif text-3xl mt-1 mb-4">Frequently Asked Questions</h2>
-            <div className="divide-y divide-[#eee]">
-              {faqList.map((faq, i) => {
-                const isOpen = openFaqIndex === i;
-                return (
-                  <div key={i} className="py-3">
-                    <button onClick={() => setOpenFaqIndex(isOpen ? null : i)} className="w-full flex justify-between items-center text-left py-2 font-semibold text-sm hover:text-[#9e7b50] transition">
-                      <span>{faq.question}</span>
-                      {isOpen ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
-                    </button>
-                    {isOpen && <p className="text-xs text-gray-600 leading-6 pb-2 pr-4">{faq.answer}</p>}
-                  </div>
-                );
-              })}
-            </div>
+
+            <p className="tag">
+              HELP & ASSISTANCE
+            </p>
+
+            <h2 className="serif mb-4 mt-1 text-3xl">
+              Frequently Asked Questions
+            </h2>
+
+            {faqList.length === 0 ? (
+
+              <div className="border border-[#e5e1d9] bg-[#faf8f5] p-6 text-center">
+
+                <p className="text-sm font-semibold">
+                  No FAQs available right now.
+                </p>
+
+                <p className="mt-2 text-xs leading-6 text-gray-500">
+                  Contact our customer care team
+                  for assistance.
+                </p>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    setCurrentTab('contact')
+                  }
+                  className="mt-3 text-xs font-semibold text-[#987345] underline"
+                >
+                  Contact Us
+                </button>
+
+              </div>
+
+            ) : (
+
+              <div className="divide-y divide-[#eee]">
+
+                {faqList.map((faq, index) => {
+                  const key =
+                    `${index}-${faq.question}-${faq.answer}`;
+
+                  const expanded =
+                    openFaq === key;
+
+                  return (
+                    <div
+                      key={key}
+                      className="py-3"
+                    >
+
+                      <button
+                        type="button"
+                        aria-expanded={expanded}
+                        aria-controls={`support-faq-${index}`}
+                        onClick={() =>
+                          setOpenFaq(
+                            expanded ? null : key
+                          )
+                        }
+                        className="flex w-full items-center justify-between gap-3 py-2 text-left text-sm font-semibold transition hover:text-[#9e7b50]"
+                      >
+
+                        <span className="break-words">
+                          {faq.question}
+                        </span>
+
+                        {expanded ? (
+                          <ChevronUp
+                            size={16}
+                            className="shrink-0"
+                          />
+                        ) : (
+                          <ChevronDown
+                            size={16}
+                            className="shrink-0"
+                          />
+                        )}
+
+                      </button>
+
+                      {expanded && (
+                        <p
+                          id={`support-faq-${index}`}
+                          className="whitespace-pre-wrap break-words pb-2 pr-4 text-xs leading-6 text-gray-600"
+                        >
+                          {faq.answer}
+                        </p>
+                      )}
+
+                    </div>
+                  );
+                })}
+
+              </div>
+
+            )}
+
           </div>
         )}
+
+        {/* WARRANTY SUPPORT */}
 
         {currentTab === 'warranty' && (
           <div>
-            <p className="tag">PEACE OF MIND</p>
-            <h2 className="serif text-3xl mt-1 mb-3">1-Year Brand Warranty</h2>
-            <p className="text-sm text-gray-600 mb-6 leading-6">Every authentic AERON PROFESSIONAL appliance is backed by a 12-month manufacturer warranty.</p>
-            <div className="space-y-3 bg-[#faf8f5] border border-[#e5e1d9] p-5 mb-6 text-xs text-gray-700 leading-6">
-              <div className="flex items-start gap-3"><ShieldCheck className="text-[#a88556] shrink-0 mt-0.5" size={18} /><span><b>Step 1:</b> Keep your Amazon / Flipkart purchase invoice saved.</span></div>
-              <div className="flex items-start gap-3"><PackageCheck className="text-[#a88556] shrink-0 mt-0.5" size={18} /><span><b>Step 2:</b> If any heating or motor issue arises, share invoice copy & a short video on WhatsApp.</span></div>
-              <div className="flex items-start gap-3"><ShieldCheck className="text-[#a88556] shrink-0 mt-0.5" size={18} /><span><b>Step 3:</b> Our support team will guide you through replacement or repair service.</span></div>
+
+            <p className="tag">
+              PEACE OF MIND
+            </p>
+
+            <h2 className="serif mb-3 mt-1 text-3xl">
+              Warranty & Service
+            </h2>
+
+            <p className="mb-6 text-sm leading-6 text-gray-600">
+              Contact our support team for assistance
+              with your AERON product.
+            </p>
+
+            <div className="mb-6 space-y-4 border border-[#e5e1d9] bg-[#faf8f5] p-5 text-xs leading-6 text-gray-700">
+
+              <div className="flex items-start gap-3">
+
+                <FileText
+                  size={18}
+                  className="mt-0.5 shrink-0 text-[#a88556]"
+                />
+
+                <span>
+                  <b>Step 1:</b> Keep your proof of
+                  purchase and order details available.
+                </span>
+
+              </div>
+
+              <div className="flex items-start gap-3">
+
+                <PackageCheck
+                  size={18}
+                  className="mt-0.5 shrink-0 text-[#a88556]"
+                />
+
+                <span>
+                  <b>Step 2:</b> Share your product model
+                  and describe the issue.
+                </span>
+
+              </div>
+
+              <div className="flex items-start gap-3">
+
+                <ShieldCheck
+                  size={18}
+                  className="mt-0.5 shrink-0 text-[#a88556]"
+                />
+
+                <span>
+                  <b>Step 3:</b> Our support team will
+                  explain the applicable next steps.
+                </span>
+
+              </div>
+
             </div>
-            <a href={warrantyWhatsappUrl} target="_blank" rel="noopener noreferrer" className="btn btn-dark w-full text-center">CLAIM / REGISTER ON WHATSAPP</a>
+
+            <p className="mb-5 text-xs leading-6 text-gray-500">
+              Warranty eligibility is subject to
+              the terms applicable to your product.
+            </p>
+
+            {warrantyHref ? (
+
+              <a
+                href={warrantyHref}
+                target="_blank"
+                rel="noopener noreferrer"
+                className={buttonClass}
+              >
+                REQUEST WARRANTY SUPPORT
+                <ArrowUpRight size={15} />
+              </a>
+
+            ) : emailHref ? (
+
+              <a
+                href={emailHref}
+                className={buttonClass}
+              >
+                EMAIL SUPPORT
+              </a>
+
+            ) : (
+
+              <p className="text-sm text-gray-500">
+                Warranty support is temporarily
+                unavailable.
+              </p>
+
+            )}
+
           </div>
         )}
 
+        {/* SALON AND BULK ORDERS */}
+
         {currentTab === 'bulk' && (
           <div>
-            <p className="tag">B2B & TRADE PARTNERS</p>
-            <h2 className="serif text-3xl mt-1 mb-3">Salon & Wholesale Inquiries</h2>
-            <p className="text-sm text-gray-600 mb-6 leading-6">Equip your salon station or beauty academy with AERON Professional styling tools.</p>
-            <div className="bg-[#faf8f5] border border-[#e5e1d9] p-5 mb-6 text-xs text-gray-600 leading-6">
-              <p className="font-bold text-[#141414] text-sm mb-2">Trade Benefits:</p>
-              <ul className="list-disc pl-5 space-y-1">
-                <li>Exclusive wholesale / distributor margins</li>
-                <li>Priority warranty handling for salon stations</li>
-                <li>Official AERON display material & styling guides</li>
-              </ul>
+
+            <p className="tag">
+              B2B & TRADE PARTNERS
+            </p>
+
+            <h2 className="serif mb-3 mt-1 text-3xl">
+              Salon & Wholesale Inquiries
+            </h2>
+
+            <p className="mb-6 text-sm leading-6 text-gray-600">
+              Connect with AERON for professional
+              salon, wholesale and distribution enquiries.
+            </p>
+
+            <div className="mb-6 space-y-3 border border-[#e5e1d9] bg-[#faf8f5] p-5">
+
+              {[
+                'Salon equipment enquiries',
+                'Wholesale purchases',
+                'Distributor enquiries',
+                'Beauty academy requirements',
+              ].map((item) => (
+                <div
+                  key={item}
+                  className="flex items-center gap-2 text-xs leading-6 text-gray-600"
+                >
+
+                  <Check
+                    size={15}
+                    className="shrink-0 text-[#987345]"
+                  />
+
+                  {item}
+
+                </div>
+              ))}
+
             </div>
-            <a href={bulkWhatsappUrl} target="_blank" rel="noopener noreferrer" className="btn btn-dark w-full text-center">CHAT WITH TRADE DESK ON WHATSAPP</a>
+
+            {whatsappHref ? (
+
+              <a
+                href={whatsappHref}
+                target="_blank"
+                rel="noopener noreferrer"
+                className={buttonClass}
+              >
+                START AN ENQUIRY
+                <ArrowUpRight size={15} />
+              </a>
+
+            ) : emailHref ? (
+
+              <a
+                href={emailHref}
+                className={buttonClass}
+              >
+                EMAIL OUR TEAM
+              </a>
+
+            ) : (
+
+              <p className="text-sm text-gray-500">
+                Enquiries are temporarily unavailable.
+              </p>
+
+            )}
+
           </div>
         )}
+
       </div>
+
     </div>
   );
 };
