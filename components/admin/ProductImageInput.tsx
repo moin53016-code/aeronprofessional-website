@@ -2,6 +2,7 @@
 
 import {
   useId,
+  useRef,
   useState,
   type ChangeEvent,
 } from 'react';
@@ -12,154 +13,397 @@ import {
   ImageIcon,
   Loader2,
   X,
+  CheckCircle2,
 } from 'lucide-react';
 
-import { normalizeImageUrl } from '@/lib/image-url';
+import {
+  normalizeImageUrl,
+} from '@/lib/image-url';
+
+import {
+  MAX_IMAGE_SIZE,
+  ALLOWED_IMAGE_TYPES,
+  isAllowedImageType,
+} from '@/lib/media-config';
+
+// COMPONENT PROPS
 
 interface ProductImageInputProps {
   value: string;
+
   onChange: (url: string) => void;
 }
+
+// FORMAT IMAGE SIZE
+
+function formatSize(
+  bytes: number
+): string {
+
+  if (bytes < 1024) {
+    return `${bytes} B`;
+  }
+
+  if (bytes < 1024 * 1024) {
+
+    return `${(
+      bytes / 1024
+    ).toFixed(1)} KB`;
+  }
+
+  return `${(
+    bytes / (1024 * 1024)
+  ).toFixed(2)} MB`;
+}
+
+// IMAGE INPUT COMPONENT
 
 export default function ProductImageInput({
   value,
   onChange,
 }: ProductImageInputProps) {
 
-  const inputId = useId();
+  const inputId =
+    useId();
 
-  const [mode, setMode] = useState<'upload' | 'url'>(
-    'url'
-  );
+  const uploadLock =
+    useRef(false);
 
-  const [uploading, setUploading] = useState(false);
-  const [error, setError] = useState('');
-  const [failedUrl, setFailedUrl] = useState('');
+  const [mode, setMode] =
+    useState<'upload' | 'url'>(
+      'url'
+    );
 
-  const previewUrl = normalizeImageUrl(value);
+  const [uploading, setUploading] =
+    useState(false);
+
+  const [error, setError] =
+    useState('');
+
+  const [success, setSuccess] =
+    useState('');
+
+  const [failedUrl, setFailedUrl] =
+    useState('');
+
+  // VALIDATE PREVIEW URL
+
+  const previewUrl =
+    normalizeImageUrl(value);
 
   const previewFailed =
     Boolean(value) &&
-    (!previewUrl || failedUrl === previewUrl);
+    (
+      !previewUrl ||
+      failedUrl === previewUrl
+    );
 
-  // HANDLE IMAGE URL
+  // HANDLE IMAGE URL CHANGE
 
-  const handleUrlChange = (input: string) => {
+  const handleUrlChange = (
+    input: string
+  ) => {
+
     setError('');
+
+    setSuccess('');
+
     setFailedUrl('');
+
     onChange(input);
   };
 
-  // APPLY SMART URL CONVERSION
+  // NORMALIZE EXTERNAL IMAGE URL
 
   const applyImageUrl = () => {
+
     if (!value.trim()) {
+
       onChange('');
+
       return;
     }
 
-    const normalized = normalizeImageUrl(value);
+    const normalized =
+      normalizeImageUrl(value);
 
     if (!normalized) {
-      setError('Please enter a valid HTTPS image URL.');
+
+      setError(
+        'Please enter a valid HTTPS image URL.'
+      );
+
       return;
     }
 
     setError('');
+
+    setFailedUrl('');
+
     onChange(normalized);
   };
 
-  // IMAGE UPLOAD
+  // HANDLE FILE UPLOAD
 
   const handleFileUpload = async (
     event: ChangeEvent<HTMLInputElement>
   ) => {
 
-    const file = event.target.files?.[0];
+    const input =
+      event.currentTarget;
 
-    if (!file) return;
+    const file =
+      input.files?.[0];
+
+    if (
+      !file ||
+      uploadLock.current
+    ) {
+
+      return;
+    }
 
     setError('');
 
-    const allowedTypes = [
-      'image/jpeg',
-      'image/png',
-      'image/webp',
-      'image/gif',
-    ];
+    setSuccess('');
 
-    if (!allowedTypes.includes(file.type)) {
-      setError('Only JPG, PNG, WebP and GIF are allowed.');
-      event.target.value = '';
+    // VALIDATE FILE TYPE
+
+    if (
+      !isAllowedImageType(file.type)
+    ) {
+
+      setError(
+        'Only JPG, PNG, WebP and static GIF images are allowed.'
+      );
+
+      input.value = '';
+
       return;
     }
 
-    if (file.size > 10 * 1024 * 1024) {
-      setError('Maximum image size is 10 MB.');
-      event.target.value = '';
+    // REJECT EMPTY FILES
+
+    if (file.size <= 0) {
+
+      setError(
+        'Image file cannot be empty.'
+      );
+
+      input.value = '';
+
       return;
     }
+
+    // VALIDATE FILE SIZE
+
+    if (
+      file.size >
+      MAX_IMAGE_SIZE
+    ) {
+
+      setError(
+        'Maximum image size is 4 MB. Please compress the image before uploading.'
+      );
+
+      input.value = '';
+
+      return;
+    }
+
+    // PREVENT DUPLICATE UPLOADS
+
+    uploadLock.current = true;
 
     setUploading(true);
 
+    const controller =
+      new AbortController();
+
+    const timeout =
+      window.setTimeout(
+        () => controller.abort(),
+
+        60000
+      );
+
     try {
 
-      const formData = new FormData();
-      formData.append('file', file);
+      const formData =
+        new FormData();
 
-      const response = await fetch('/api/admin/upload', {
-        method: 'POST',
-        body: formData,
-      });
+      formData.append(
+        'file',
 
-      const data = await response
-        .json()
-        .catch(() => ({}));
+        file
+      );
+
+      // UPLOAD TO SECURE ADMIN API
+
+      const response =
+        await fetch(
+          '/api/admin/upload',
+
+          {
+            method: 'POST',
+
+            credentials:
+              'same-origin',
+
+            cache: 'no-store',
+
+            body: formData,
+
+            signal:
+              controller.signal,
+          }
+        );
+
+      const data =
+        await response.json()
+          .catch(() => null);
+
+      // SESSION EXPIRED
 
       if (
-        !response.ok ||
-        !data.success ||
-        typeof data.url !== 'string'
+        response.status === 401
       ) {
+
         throw new Error(
-          data.error || 'Failed to upload image.'
+          'Your session has expired. Please log in again.'
         );
       }
 
-      const imageUrl = normalizeImageUrl(data.url);
+      // ACCESS DENIED
 
-      if (!imageUrl) {
-        throw new Error('Invalid uploaded image URL.');
+      if (
+        response.status === 403
+      ) {
+
+        throw new Error(
+          'You do not have permission to upload this image, or the request origin could not be verified.'
+        );
       }
 
+      // REQUEST TOO LARGE
+
+      if (
+        response.status === 413
+      ) {
+
+        throw new Error(
+          'Image is too large. Maximum upload size is 4 MB.'
+        );
+      }
+
+      // VERIFY RESPONSE
+
+      if (
+        !response.ok ||
+        !data?.success ||
+        typeof data.url !== 'string'
+      ) {
+
+        throw new Error(
+          typeof data?.error === 'string'
+
+            ? data.error
+
+            : 'Image upload failed.'
+        );
+      }
+
+      // VERIFY RETURNED IMAGE URL
+
+      const imageUrl =
+        normalizeImageUrl(
+          data.url
+        );
+
+      if (
+        !imageUrl ||
+        !imageUrl.startsWith(
+          'https://'
+        )
+      ) {
+
+        throw new Error(
+          'Invalid uploaded image URL.'
+        );
+      }
+
+      // UPDATE PARENT FORM
+
       setFailedUrl('');
+
       onChange(imageUrl);
 
-    } catch (err) {
+      // SHOW OPTIMIZATION RESULT
 
-      setError(
-        err instanceof Error
-          ? err.message
-          : 'Image upload failed.'
+      const sizeMessage =
+        typeof data.size === 'number'
+
+          ? ` Optimized size: ${formatSize(
+              data.size
+            )}.`
+
+          : '';
+
+      setSuccess(
+        `Image uploaded successfully.${sizeMessage}`
       );
+
+    } catch (err: unknown) {
+
+      if (
+        err instanceof Error &&
+        err.name === 'AbortError'
+      ) {
+
+        setError(
+          'Upload timed out. Please check the image before retrying.'
+        );
+
+      } else {
+
+        setError(
+          err instanceof Error
+
+            ? err.message
+
+            : 'Image upload failed.'
+        );
+      }
 
     } finally {
 
-      setUploading(false);
-      event.target.value = '';
+      window.clearTimeout(
+        timeout
+      );
 
+      uploadLock.current = false;
+
+      setUploading(false);
+
+      input.value = '';
     }
   };
 
-  // REMOVE IMAGE
+  // REMOVE IMAGE FROM FORM
 
   const removeImage = () => {
+
     onChange('');
+
     setError('');
+
+    setSuccess('');
+
     setFailedUrl('');
   };
 
   return (
+
     <div className="w-full min-w-0 space-y-5">
 
       {/* IMAGE SOURCE OPTIONS */}
@@ -175,12 +419,17 @@ export default function ProductImageInput({
           }}
           className={`flex min-w-0 items-center justify-center gap-2 rounded-md border px-2 py-3 text-xs font-semibold transition sm:text-sm ${
             mode === 'upload'
+
               ? 'border-black bg-black text-white'
+
               : 'border-gray-300 bg-white text-gray-700 hover:bg-gray-50'
           }`}
         >
+
           <Upload size={16} />
+
           Upload Image
+
         </button>
 
         <button
@@ -192,17 +441,22 @@ export default function ProductImageInput({
           }}
           className={`flex min-w-0 items-center justify-center gap-2 rounded-md border px-2 py-3 text-xs font-semibold transition sm:text-sm ${
             mode === 'url'
+
               ? 'border-black bg-black text-white'
+
               : 'border-gray-300 bg-white text-gray-700 hover:bg-gray-50'
           }`}
         >
+
           <Link2 size={16} />
+
           Image URL
+
         </button>
 
       </div>
 
-      {/* UPLOAD IMAGE */}
+      {/* FILE UPLOAD */}
 
       {mode === 'upload' ? (
 
@@ -210,15 +464,26 @@ export default function ProductImageInput({
 
           {uploading ? (
 
-            <div className="flex flex-col items-center gap-3">
+            <div
+              role="status"
+              className="flex flex-col items-center gap-3"
+            >
 
               <Loader2
                 size={28}
                 className="animate-spin text-gray-600"
               />
 
-              <p className="text-sm text-gray-600">
-                Uploading image...
+              <p className="text-sm font-medium text-gray-700">
+
+                Processing and uploading image...
+
+              </p>
+
+              <p className="text-xs text-gray-500">
+
+                Optimizing image for the website.
+
               </p>
 
             </div>
@@ -233,16 +498,28 @@ export default function ProductImageInput({
               />
 
               <span className="text-sm font-semibold">
+
                 Choose Image From Computer
+
               </span>
 
               <span className="text-xs text-gray-500">
-                JPG, PNG, WebP, GIF — Max 10 MB
+
+                JPG, PNG, WebP, static GIF — Max 4 MB
+
+              </span>
+
+              <span className="text-xs text-gray-400">
+
+                Images are automatically optimized.
+
               </span>
 
               <input
                 type="file"
-                accept="image/jpeg,image/png,image/webp,image/gif"
+                accept={
+                  ALLOWED_IMAGE_TYPES.join(',')
+                }
                 onChange={handleFileUpload}
                 className="sr-only"
                 disabled={uploading}
@@ -262,7 +539,9 @@ export default function ProductImageInput({
             htmlFor={inputId}
             className="block text-xs font-bold tracking-wider text-gray-600"
           >
+
             IMAGE URL
+
           </label>
 
           <input
@@ -273,43 +552,53 @@ export default function ProductImageInput({
             spellCheck={false}
             maxLength={2048}
             value={value}
+            disabled={uploading}
             onChange={(event) =>
-              handleUrlChange(event.target.value)
+              handleUrlChange(
+                event.target.value
+              )
             }
             onBlur={applyImageUrl}
             onPaste={(event) => {
 
               const pasted =
-                event.clipboardData.getData('text');
+                event.clipboardData.getData(
+                  'text'
+                );
 
               const normalized =
                 normalizeImageUrl(pasted);
 
               if (normalized) {
-                event.preventDefault();
-                handleUrlChange(normalized);
-              }
 
+                event.preventDefault();
+
+                handleUrlChange(
+                  normalized
+                );
+              }
             }}
-            placeholder="Paste any public image or Google Drive link"
+            placeholder="Paste a public HTTPS image URL"
             className="w-full min-w-0 rounded-md border border-gray-300 px-3 py-3 text-sm outline-none focus:border-black"
           />
 
           <button
             type="button"
-            onClick={() => {
-              setFailedUrl('');
-              applyImageUrl();
-            }}
+            disabled={uploading}
+            onClick={applyImageUrl}
             className="w-full rounded-md bg-black px-4 py-3 text-xs font-bold tracking-wider text-white hover:bg-gray-800"
           >
+
             LOAD IMAGE
+
           </button>
 
           <p className="text-xs leading-relaxed text-gray-500">
-            Supports direct HTTPS image URLs, Google Drive,
-            Cloudinary, ImageKit and Dropbox public links.
-            Make sure the image is publicly accessible.
+
+            Supports public HTTPS image URLs,
+            Google Drive, Cloudinary, ImageKit
+            and Dropbox links.
+
           </p>
 
         </div>
@@ -324,7 +613,29 @@ export default function ProductImageInput({
           role="alert"
           className="rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-700"
         >
+
           {error}
+
+        </div>
+
+      )}
+
+      {/* SUCCESS MESSAGE */}
+
+      {success && (
+
+        <div
+          role="status"
+          className="flex items-start gap-2 rounded-md border border-green-200 bg-green-50 p-3 text-sm text-green-700"
+        >
+
+          <CheckCircle2
+            size={17}
+            className="mt-0.5 shrink-0"
+          />
+
+          <span>{success}</span>
+
         </div>
 
       )}
@@ -338,6 +649,7 @@ export default function ProductImageInput({
           <span className="flex items-center gap-2 text-xs font-bold tracking-wider">
 
             <ImageIcon size={16} />
+
             IMAGE PREVIEW
 
           </span>
@@ -348,10 +660,11 @@ export default function ProductImageInput({
               type="button"
               onClick={removeImage}
               disabled={uploading}
-              className="flex items-center gap-1 text-xs font-semibold text-red-600 hover:text-red-800"
+              className="flex items-center gap-1 text-xs font-semibold text-red-600 hover:text-red-800 disabled:opacity-50"
             >
 
               <X size={14} />
+
               Remove Image
 
             </button>
@@ -369,7 +682,13 @@ export default function ProductImageInput({
               src={previewUrl}
               alt="Image preview"
               draggable={false}
-              onError={() => setFailedUrl(previewUrl)}
+              referrerPolicy="no-referrer"
+              decoding="async"
+              onError={() =>
+                setFailedUrl(
+                  previewUrl
+                )
+              }
               className="block h-full w-full max-h-full max-w-full object-contain object-center"
             />
 
@@ -382,7 +701,9 @@ export default function ProductImageInput({
               <span className="text-xs">
 
                 {previewFailed
+
                   ? 'Unable to load image preview'
+
                   : 'Your image will appear here'}
 
               </span>
@@ -390,8 +711,10 @@ export default function ProductImageInput({
               {previewFailed && (
 
                 <p className="max-w-xs text-xs text-red-500">
-                  Check the image URL, public sharing
-                  permissions and hosting restrictions.
+
+                  Check the image URL and public
+                  sharing permissions.
+
                 </p>
 
               )}
@@ -405,7 +728,9 @@ export default function ProductImageInput({
         {previewUrl && (
 
           <p className="break-all border-t border-gray-100 px-4 py-3 text-xs text-gray-500">
+
             {previewUrl}
+
           </p>
 
         )}
@@ -413,8 +738,10 @@ export default function ProductImageInput({
       </div>
 
       <p className="text-center text-xs text-gray-500">
+
         Images automatically fit the available space
         without cropping or stretching.
+
       </p>
 
     </div>

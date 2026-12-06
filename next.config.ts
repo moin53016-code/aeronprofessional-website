@@ -109,8 +109,9 @@ const nextConfig: NextConfig = {
   // ALLOWED LOCAL DEVELOPMENT ORIGINS
 
   allowedDevOrigins: [
-    '10.15.179.43',
-  ],
+  '10.15.179.43',
+  '10.98.196.43',
+],
 
   // APPLY GLOBAL SECURITY HEADERS
 
