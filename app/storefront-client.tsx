@@ -13,7 +13,9 @@ import type {
   SortOption,
 } from '@/types';
 
+// ==========================================
 // STOREFRONT HOOKS
+// ==========================================
 
 import {
   useProductFilters,
@@ -23,7 +25,9 @@ import {
   useStorefrontRefresh,
 } from '@/hooks/useStorefrontRefresh';
 
+// ==========================================
 // COMMON COMPONENTS
+// ==========================================
 
 import {
   AnnouncementBar,
@@ -33,17 +37,25 @@ import {
   ToastNotice,
 } from '@/components/common/ToastNotice';
 
+// ==========================================
 // LAYOUT COMPONENTS
+// ==========================================
 
-import { Header } from '@/components/layout/Header';
+import {
+  Header,
+} from '@/components/layout/Header';
 
-import { Footer } from '@/components/layout/Footer';
+import {
+  Footer,
+} from '@/components/layout/Footer';
 
 import {
   SideDrawer,
 } from '@/components/layout/SideDrawer';
 
+// ==========================================
 // WEBSITE VIEWS
+// ==========================================
 
 import {
   HomeView,
@@ -60,7 +72,9 @@ import {
 import CustomerCareView from
   '@/components/customer-care/CustomerCareView';
 
+// ==========================================
 // WEBSITE MODALS
+// ==========================================
 
 import {
   ProductDetailModal,
@@ -106,7 +120,7 @@ export default function StorefrontClient({
   faqs,
 }: StorefrontClientProps) {
 
-  // OPTIMIZED AUTOMATIC DATA REFRESH
+  // AUTOMATIC DATA REFRESH
 
   useStorefrontRefresh();
 
@@ -187,7 +201,6 @@ export default function StorefrontClient({
   // ========================================
 
   useEffect(() => {
-
     setSelectedProduct((current) => {
       if (!current) {
         return null;
@@ -324,15 +337,9 @@ export default function StorefrontClient({
 
           categories={categories}
 
-          products={products}
-
           onSlideChange={setActiveSlide}
 
           onNavigate={navigateTo}
-
-          onSelectProduct={setSelectedProduct}
-
-          onWhereToBuy={handleWhereToBuy}
         />
 
       ) : view === 'About Us' ? (
