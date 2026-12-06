@@ -21,6 +21,7 @@ import {
   Settings,
   FileText,
   Store,
+  Users,
 } from 'lucide-react';
 
 import {
@@ -165,6 +166,21 @@ const NAV_ITEMS: readonly NavItem[] = [
       PERMISSIONS.SETTINGS_MANAGE,
     ],
   },
+
+    // ACCOUNT MANAGEMENT
+
+  {
+    href: '/admin/accounts',
+
+    label: 'Account Management',
+
+    icon: Users,
+
+    permissions: [
+      PERMISSIONS.DASHBOARD_VIEW,
+    ],
+  },
+
 ];
 
 // ==========================================
@@ -477,7 +493,10 @@ export default function AdminHeader({
                     aria-hidden="true"
                   />
 
-                  {item.label}
+                  {item.href === '/admin/accounts' &&
+                      user.role !== 'OWNER'
+                        ? 'My Account'
+                          : item.label}
 
                 </Link>
               );

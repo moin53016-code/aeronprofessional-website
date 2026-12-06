@@ -3,6 +3,10 @@ import {
   NextResponse,
 } from 'next/server';
 
+import bcrypt from 'bcryptjs';
+
+import { z } from 'zod';
+
 import { prisma } from '@/lib/db';
 
 import {
@@ -31,70 +35,51 @@ import {
 } from '@/lib/request-validation';
 
 import {
+  accountEmailSchema,
+  currentPasswordSchema,
+  newPasswordSchema,
+} from '@/lib/account-validation';
+
+import {
   AUDIT_ACTIONS,
   AUDIT_ENTITIES,
   AUDIT_REASONS,
   writeAuditLog,
 } from '@/lib/audit-log';
 
-import bcrypt from 'bcryptjs';
-import { z } from 'zod';
-
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
 
-// DUMMY HASH FOR TIMING ATTACK PROTECTION
-
 const DUMMY_PASSWORD_HASH =
   '$2y$12$sLd/y/iEO5pqFM4MDXXM1OWHf3c2CHXGRj1ofMKWQ9489z2lJOmzi';
 
-// LOGIN VALIDATION
-
 const loginSchema = z.object({
-  email: z
-    .string()
-    .trim()
-    .max(254)
-    .email()
-    .transform(
-      (email) => email.toLowerCase()
-    ),
+  email: accountEmailSchema,
 
-  password: z
-    .string()
-    .min(1)
-    .max(72)
-    .refine(
-      (password) =>
-        new TextEncoder()
-          .encode(password)
-          .length <= 72,
+  password: currentPasswordSchema,
 
-      'Invalid password length.'
-    ),
+  newPassword: newPasswordSchema.optional(),
+
 }).strict();
-
-// SECURE ERROR RESPONSE
 
 function loginError(
   message: string,
-  status: number
+  status: number,
+  code?: string
 ) {
   return secureAdminResponse(
     NextResponse.json(
       {
         success: false,
         error: message,
+        ...(code ? { code } : {}),
       },
-      {
-        status,
-      }
+
+      { status }
     )
   );
 }
-
-// ADMIN LOGIN
 
 export async function POST(
   request: NextRequest
@@ -102,15 +87,13 @@ export async function POST(
   try {
     // CSRF PROTECTION
 
-    const csrfDenied = csrfGuard(request);
+    const denied = csrfGuard(request);
 
-    if (csrfDenied) {
-      return secureAdminResponse(
-        csrfDenied
-      );
+    if (denied) {
+      return secureAdminResponse(denied);
     }
 
-    // REQUEST BODY VALIDATION
+    // REQUEST VALIDATION
 
     const body = await readJsonBody(
       request,
@@ -121,13 +104,12 @@ export async function POST(
       return body.response;
     }
 
-    const result = loginSchema.safeParse(
-      body.data
-    );
+    const parsed =
+      loginSchema.safeParse(body.data);
 
-    if (!result.success) {
+    if (!parsed.success) {
       return loginError(
-        'Invalid email or password.',
+        'Invalid login information or password requirements.',
         400
       );
     }
@@ -135,16 +117,18 @@ export async function POST(
     const {
       email,
       password,
-    } = result.data;
+      newPassword,
+    } = parsed.data;
 
-    // ACCOUNT, IP AND GLOBAL RATE LIMITS
+    // EXISTING LOGIN RATE LIMITS
 
-    const rateLimit = await checkLoginRateLimit(
-      email,
-      request
-    );
+    const limit =
+      await checkLoginRateLimit(
+        email,
+        request
+      );
 
-    if (!rateLimit.allowed) {
+    if (!limit.allowed) {
       const response = loginError(
         'Too many login attempts. Please try again later.',
         429
@@ -152,7 +136,7 @@ export async function POST(
 
       response.headers.set(
         'Retry-After',
-        String(rateLimit.retryAfter)
+        String(limit.retryAfter)
       );
 
       return response;
@@ -160,65 +144,60 @@ export async function POST(
 
     // CASE-INSENSITIVE ACCOUNT LOOKUP
 
-    const users = await prisma.adminUser.findMany({
-      where: {
-        email: {
-          equals: email,
-          mode: 'insensitive',
+    const users =
+      await prisma.adminUser.findMany({
+        where: {
+          email: {
+            equals: email,
+            mode: 'insensitive',
+          },
         },
-      },
 
-      take: 2,
+        take: 2,
 
-      select: {
-        id: true,
-        email: true,
-        name: true,
-        role: true,
-        isActive: true,
-        passwordHash: true,
-      },
-    });
-
-    // REJECT AMBIGUOUS DUPLICATE ACCOUNTS
+        select: {
+          id: true,
+          email: true,
+          name: true,
+          role: true,
+          isActive: true,
+          passwordHash: true,
+          mustChangePassword: true,
+          updatedAt: true,
+        },
+      });
 
     const user =
       users.length === 1
         ? users[0]
         : null;
 
-    const isEligibleAccount = Boolean(
+    const eligible = Boolean(
       user &&
       user.isActive &&
       isValidRole(user.role)
     );
 
-    // PASSWORD TIMING PROTECTION
+    // TIMING ATTACK PROTECTION
 
-    const passwordHash =
-      user && isEligibleAccount
-        ? user.passwordHash
-        : DUMMY_PASSWORD_HASH;
-
-    const isValidPassword =
+    const validPassword =
       await bcrypt.compare(
         password,
-        passwordHash
-      );
 
-    // HANDLE INVALID CREDENTIALS
+        user && eligible
+          ? user.passwordHash
+          : DUMMY_PASSWORD_HASH
+      );
 
     if (
       !user ||
-      !isEligibleAccount ||
-      !isValidPassword
+      !eligible ||
+      !validPassword
     ) {
       await writeAuditLog({
-        action:
-          AUDIT_ACTIONS.LOGIN_FAILED,
+        action: AUDIT_ACTIONS.LOGIN_FAILED,
 
-        entityType:
-          AUDIT_ENTITIES.SECURITY,
+        entityType: AUDIT_ENTITIES.SECURITY,
 
         reason:
           AUDIT_REASONS.INVALID_CREDENTIALS,
@@ -230,13 +209,68 @@ export async function POST(
       );
     }
 
-    // CREATE NEW SESSION
+    // ======================================
+    // MANDATORY FIRST-LOGIN PASSWORD CHANGE
+    // ======================================
+
+    let replacementHash: string | undefined;
+
+    if (user.mustChangePassword) {
+
+      if (!newPassword) {
+
+        // NO SESSION OR AUTH COOKIE ISSUED
+
+        return loginError(
+          'Set a new password before accessing the dashboard.',
+
+          409,
+
+          'PASSWORD_CHANGE_REQUIRED'
+        );
+      }
+
+      if (newPassword === password) {
+        return loginError(
+          'New password must be different from your temporary password.',
+
+          400,
+
+          'PASSWORD_CHANGE_REQUIRED'
+        );
+      }
+
+      replacementHash =
+        await bcrypt.hash(
+          newPassword,
+          12
+        );
+
+    } else if (newPassword) {
+      return loginError(
+        'Password change is not required. Please sign in normally.',
+
+        409,
+
+        'NORMAL_LOGIN_REQUIRED'
+      );
+    }
+
+    // ======================================
+    // CREATE AUTHENTICATED SESSION
+    // ======================================
 
     const token = await createSession(
-      user.id
+      user,
+      replacementHash
     );
 
-    // RESET ACCOUNT RATE LIMIT ONLY
+    if (!token) {
+      return loginError(
+        'Account information changed. Please sign in again.',
+        409
+      );
+    }
 
     try {
       await resetLoginRateLimit(email);
@@ -245,11 +279,6 @@ export async function POST(
         '[AUTH] Unable to reset login rate limit.'
       );
     }
-
-    // PREPARE SECURE SESSION COOKIE
-
-    const cookieConfig =
-      setSessionCookie(token);
 
     const response = NextResponse.json({
       success: true,
@@ -263,29 +292,10 @@ export async function POST(
     });
 
     response.cookies.set(
-      cookieConfig.name,
-
-      cookieConfig.value,
-
-      {
-        httpOnly:
-          cookieConfig.httpOnly,
-
-        secure:
-          cookieConfig.secure,
-
-        sameSite:
-          cookieConfig.sameSite,
-
-        maxAge:
-          cookieConfig.maxAge,
-
-        path:
-          cookieConfig.path,
-      }
+      setSessionCookie(token)
     );
 
-    // RECORD LOGIN SUCCESS
+    // LOGIN AUDIT
 
     await writeAuditLog({
       adminId: user.id,
@@ -296,13 +306,10 @@ export async function POST(
       entityType:
         AUDIT_ENTITIES.ADMIN_USER,
 
-      entityId:
-        user.id,
+      entityId: user.id,
     });
 
-    return secureAdminResponse(
-      response
-    );
+    return secureAdminResponse(response);
 
   } catch {
     console.error(

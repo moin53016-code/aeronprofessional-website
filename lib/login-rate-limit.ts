@@ -293,3 +293,20 @@ export async function cleanupExpiredLoginLimits():
       - INTERVAL '1 day'
   `;
 }
+
+// ACCOUNT MANAGEMENT PASSWORD VERIFICATION
+
+export async function checkAccountActionRateLimit(
+  userId: string
+): Promise<RateLimitResult> {
+  const key = await getPrivateKey(
+    'account-management',
+    userId
+  );
+
+  return consumeRateLimit(
+    key,
+    10,
+    10 * 60
+  );
+}
