@@ -1,0 +1,32 @@
+name: Storefront separation validation
+on:
+  push:
+    branches: [website-separation]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      DATABASE_URL: postgresql://test:test@127.0.0.1:5432/test
+      DATABASE_DIRECT_URL: postgresql://test:test@127.0.0.1:5432/test
+      NEXT_PUBLIC_SITE_URL: https://example.invalid
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npx prisma generate
+      - run: npx tsc --noEmit
+      - run: npm run build
+      - name: Verify admin routes absent
+        run: |
+          npm run start -- --port 3000 > /tmp/storefront.log 2>&1 &
+          for i in $(seq 1 30); do curl -s -o /dev/null http://localhost:3000/robots.txt && break; sleep 1; done
+          for route in /admin /admin/login /api/admin/auth/login; do
+            test "$(curl -s -o /dev/null -w '%{http_code}' "http://localhost:3000$route")" = 404
+          done
