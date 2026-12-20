@@ -401,6 +401,7 @@ export const HeroSlider: React.FC<
                       'AERON Professional banner'
                     }
                     loading="eager"
+                    fetchPriority="high"
                     decoding="async"
                     draggable={false}
                     className="

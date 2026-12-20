@@ -1,5 +1,6 @@
 'use client';
 
+import dynamic from 'next/dynamic';
 import React, {
   useEffect,
   useState,
@@ -61,33 +62,22 @@ import {
   HomeView,
 } from '@/components/home/HomeView';
 
-import {
-  ShopView,
-} from '@/components/shop/ShopView';
+const ShopView = dynamic(() => import('@/components/shop/ShopView').then(m => m.ShopView));
 
-import {
-  AboutView,
-} from '@/components/about/AboutView';
+const AboutView = dynamic(() => import('@/components/about/AboutView').then(m => m.AboutView));
 
-import CustomerCareView from
-  '@/components/customer-care/CustomerCareView';
+const CustomerCareView = dynamic(() => import('@/components/customer-care/CustomerCareView'));
 
 // ==========================================
 // WEBSITE MODALS
 // ==========================================
 
-import {
-  ProductDetailModal,
-} from '@/components/modals/ProductDetailModal';
+const ProductDetailModal = dynamic(() => import('@/components/modals/ProductDetailModal').then(m => m.ProductDetailModal));
 
-import {
-  WhereToBuyModal,
-} from '@/components/modals/WhereToBuyModal';
+const WhereToBuyModal = dynamic(() => import('@/components/modals/WhereToBuyModal').then(m => m.WhereToBuyModal));
 
-import {
-  SupportModal,
-  type SupportTab,
-} from '@/components/modals/SupportModal';
+import type { SupportTab } from '@/components/modals/SupportModal';
+const SupportModal = dynamic(() => import('@/components/modals/SupportModal').then(m => m.SupportModal));
 
 // ==========================================
 // STOREFRONT PROPS
@@ -435,6 +425,7 @@ export default function StorefrontClient({
 
       {/* PRODUCT DETAILS MODAL */}
 
+      {selectedProduct && (
       <ProductDetailModal
         product={selectedProduct}
 
@@ -444,9 +435,11 @@ export default function StorefrontClient({
 
         onWhereToBuy={handleWhereToBuy}
       />
+      )}
 
       {/* PRODUCT-SPECIFIC MARKETPLACES */}
 
+      {whereToBuyProduct && (
       <WhereToBuyModal
         product={whereToBuyProduct}
 
@@ -454,9 +447,11 @@ export default function StorefrontClient({
           setWhereToBuyProduct(null)
         }
       />
+      )}
 
       {/* CUSTOMER SUPPORT MODAL */}
 
+      {supportModalTab && (
       <SupportModal
         activeTab={supportModalTab}
 
@@ -468,6 +463,7 @@ export default function StorefrontClient({
 
         faqs={faqs}
       />
+      )}
 
     </div>
   );
